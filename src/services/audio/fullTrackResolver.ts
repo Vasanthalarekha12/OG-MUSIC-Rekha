@@ -18,6 +18,7 @@ import { slugify } from '../../utils/stringUtils';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { Song } from '../../types';
+import { rankCandidates, normalize, normalizeLoose } from './rankCandidates';
 
 // Verified (checked against YouTube oEmbed) full-length official video IDs.
 // Keys must equal the cleaned, lowercased song title exactly.
@@ -61,16 +62,8 @@ const POPULAR_FULL_TRACK_CATALOG: Record<string, string> = {
 };
 
 // Bump when resolution logic changes so stale cached IDs are discarded.
-const CACHE_PREFIX = 'og_full_song_v2_';
+const CACHE_PREFIX = 'og_full_song_v3_';
 const BAD_IDS_KEY = 'og_full_song_bad_ids_v1';
-
-const JUNK_KEYWORDS = [
-  'cover', 'karaoke', 'instrumental', 'reaction', 'slowed', 'reverb', '8d', 'lofi', 'lo-fi',
-  'remix', 'jukebox', 'teaser', 'promo', 'shorts', '#shorts', 'status', 'ringtone', 'bgm',
-  'making', 'behind the scenes', 'dance cover', 'tutorial', 'piano', 'guitar', 'live',
-  'mashup', 'whatsapp', 'trailer', 'review', 'unplugged', 'sped up', 'nightcore',
-];
-const GOOD_KEYWORDS = ['full video', 'full song', 'video song', 'official audio', 'lyrical', 'audio song', 'official video'];
 
 const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -100,15 +93,6 @@ function writeShared(cacheKey: string, youtubeId: string, title: string, artist:
     // Not signed in / rules not deployed — local cache still works
   });
 }
-
-const normalize = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, ' ')
-    .replace(/feat\..*$|ft\..*$/g, ' ')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
 
 const parseIsoDuration = (iso: string): number => {
   const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || '');
@@ -275,7 +259,7 @@ class FullTrackResolver {
     const res = await youtubeService.search(query, 6);
     const candidates: Candidate[] = (res.items || [])
       .filter(item => item.id && YT_ID_RE.test(item.id) && !this.badIds.has(item.id))
-      .map(item => ({ id: item.id, title: normalize(item.title || ''), channel: normalize(item.artistName || ''), duration: item.duration }));
+      .map(item => ({ id: item.id, title: normalizeLoose(item.title || ''), channel: normalizeLoose(item.artistName || ''), duration: item.duration }));
     if (candidates.length === 0) return [];
 
     // Key-free search already returns lengths; only ask the API when they are missing
@@ -284,46 +268,12 @@ class FullTrackResolver {
     if (Object.keys(durations).length === 0) {
       Object.assign(durations, await this.fetchDurations(candidates.map(c => c.id)));
     }
-    const titleWords = cleanTitle.split(' ').filter(w => w.length > 1);
-    const artistWords = cleanArtist.split(' ').filter(w => w.length > 2);
-
-    const scored = candidates.map((c, index) => {
-      let score = 10 - index; // YouTube relevance order
-      const hay = `${c.title} ${c.channel}`;
-
-      const titleHits = titleWords.filter(w => hay.includes(w)).length;
-      score += titleWords.length ? (titleHits / titleWords.length) * 30 : 0;
-      if (titleWords.length && titleHits === 0) score -= 40;
-
-      const artistHits = artistWords.filter(w => hay.includes(w)).length;
-      score += artistWords.length ? (artistHits / artistWords.length) * 8 : 0;
-
-      for (const junk of JUNK_KEYWORDS) {
-        // Only penalise junk words that are NOT part of the real song title
-        if (c.title.includes(junk) && !cleanTitle.includes(junk)) score -= 25;
-      }
-      for (const good of GOOD_KEYWORDS) {
-        if (c.title.includes(good)) score += 6;
-      }
-
-      const dur = durations[c.id];
-      if (dur) {
-        if (dur < 60) score -= 50; // shorts / snippets
-        if (dur > 15 * 60) score -= 50; // jukebox / full album
-        if (targetDuration > 0) {
-          const diff = Math.abs(dur - targetDuration);
-          if (diff <= 15) score += 25;
-          else if (diff <= 40) score += 12;
-          else if (diff > 120) score -= 15;
-        }
-      }
-      return { id: c.id, score };
-    });
-
-    return scored
-      .filter(s => s.score > -20)
-      .sort((a, b) => b.score - a.score)
-      .map(s => s.id);
+    return rankCandidates(
+      candidates.map(c => ({ ...c, duration: durations[c.id] || c.duration })),
+      cleanTitle,
+      cleanArtist,
+      targetDuration
+    );
   }
 
   /** videos.list costs 1 quota unit for up to 50 IDs — cheap way to compare real lengths */

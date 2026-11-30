@@ -40,13 +40,27 @@ function findBadgeDuration(obj) {
   return found;
 }
 
+function findChannelName(obj) {
+  let found = '';
+  (function walk(o) {
+    if (found || !o || typeof o !== 'object') return;
+    if (typeof o.a11yLabel === 'string') {
+      const m = o.a11yLabel.match(/^Go to channel (.+)$/);
+      if (m) { found = m[1].trim(); return; }
+    }
+    for (const k in o) walk(o[k]);
+  })(obj);
+  return found;
+}
+
 function fromLockup(l) {
   const id = l.contentId;
   if (!ID_RE.test(id || '') || (l.contentType && l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO')) return null;
   const meta = l.metadata?.lockupMetadataViewModel;
   const title = textOf(meta?.title);
   const rows = meta?.metadata?.contentMetadataViewModel?.metadataRows || [];
-  const channel = textOf(rows[0]?.metadataParts?.[0]?.text);
+  const firstText = (rows[0]?.metadataParts || []).map((p) => textOf(p.text)).find(Boolean) || '';
+  const channel = findChannelName(meta) || firstText;
   return { id, title, channel, duration: findBadgeDuration(l.contentImage) };
 }
 
@@ -65,7 +79,14 @@ export async function searchYouTubeKeyless(query, limit = 8) {
   if (!q) return [];
   // sp=EgIQAQ%3D%3D => "Videos" filter
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D&hl=en`;
-  const res = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' } });
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA,
+      'Accept-Language': 'en-US,en;q=0.9',
+      // Pre-accepted consent: avoids the consent.youtube.com redirect loop (EU servers / many requests)
+      Cookie: 'SOCS=CAI; CONSENT=YES+cb',
+    },
+  });
   if (!res.ok) throw new Error(`YouTube results page returned ${res.status}`);
   const html = await res.text();
   const m = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
