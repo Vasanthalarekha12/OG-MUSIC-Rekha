@@ -5,6 +5,7 @@ import { useSettings } from '../../contexts/SettingsContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { recommendationService } from '../../services/recommendationService';
+import { ProfileEditor } from '../../components/settings/ProfileEditor';
 
 export const Settings: React.FC = () => {
   const { theme, setTheme } = useTheme();
@@ -98,7 +99,7 @@ export const Settings: React.FC = () => {
           icon: <UserIcon size={20} />, 
           label: 'Connected Account', 
           value: user.displayName || user.email, 
-          onClick: () => showFeedback(`Logged in as ${user.email}`) 
+          onClick: () => document.getElementById('profile')?.scrollIntoView({ behavior: 'smooth' }) 
         },
         { 
           icon: <Shield size={20} />, 
@@ -176,16 +177,17 @@ export const Settings: React.FC = () => {
             justifyContent: 'center', 
             color: 'var(--text-primary)', 
             border: 'none', 
-            cursor: 'pointer' 
+            cursor: 'pointer',
+            flexShrink: 0
           }}
         >
           <ArrowLeft size={20} />
         </button>
-        <div style={{ padding: '12px', backgroundColor: 'var(--surface-elevated)', borderRadius: 'var(--radius-md)' }}>
+        <div className="hide-on-mobile" style={{ padding: '12px', backgroundColor: 'var(--surface-elevated)', borderRadius: 'var(--radius-md)', flexShrink: 0 }}>
           <SettingsIcon size={24} color="var(--brand-red)" />
         </div>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
+        <div style={{ minWidth: 0 }}>
+          <h1 style={{ fontSize: 'clamp(1.5rem, 6vw, var(--text-3xl))', lineHeight: 1.15, fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
             Settings & Preferences
           </h1>
           <p style={{ color: 'var(--text-secondary)' }}>
@@ -196,6 +198,14 @@ export const Settings: React.FC = () => {
 
       {/* Settings Sections */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '800px' }}>
+        {user && (
+          <div id="profile">
+            <h2 style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '14px' }}>
+              Profile
+            </h2>
+            <ProfileEditor />
+          </div>
+        )}
         {sections.map((section, idx) => (
           <div key={idx}>
             <h2 style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '14px' }}>

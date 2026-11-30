@@ -81,6 +81,16 @@ export function toMillis(value: unknown): number | null {
   return typeof v.toMillis === 'function' ? v.toMillis() : null;
 }
 
+/**
+ * The photo to store in shared documents (rooms, friends, requests). An uploaded photo is kept
+ * as a tiny thumbnail there, so room updates stay small and fast.
+ */
+function sharedPhoto(user: User): string | undefined {
+  if (user.photoThumbURL) return user.photoThumbURL;
+  if (user.photoURL && !user.photoURL.startsWith('data:')) return user.photoURL;
+  return undefined;
+}
+
 /** Strip undefined (Firestore rejects them) and heavy fields from songs stored in rooms */
 function slimSong(song: Song | null | undefined): Song | null {
   if (!song) return null;
@@ -318,7 +328,7 @@ export class FriendsService {
       userId: user.id,
       userDisplayName: user.displayName || user.email.split('@')[0],
       userEmail: user.email,
-      userPhotoURL: user.photoURL,
+      userPhotoURL: sharedPhoto(user),
       status: 'pending',
       createdAt: now,
       updatedAt: now,
@@ -646,13 +656,13 @@ export class FriendsService {
         id: userA.id,
         displayName: userA.displayName || userA.email.split('@')[0],
         email: userA.email,
-        ...(userA.photoURL ? { photoURL: userA.photoURL } : {}),
+        ...(sharedPhoto(userA) ? { photoURL: sharedPhoto(userA) } : {}),
       },
       userB: {
         id: userB.id,
         displayName: userB.displayName || userB.email.split('@')[0],
         email: userB.email,
-        ...(userB.photoURL ? { photoURL: userB.photoURL } : {}),
+        ...(sharedPhoto(userB) ? { photoURL: sharedPhoto(userB) } : {}),
       },
       status: 'accepted',
       createdAt: now,
@@ -670,6 +680,25 @@ export class FriendsService {
     const all = readLocal<Friendship>(LS_FRIENDSHIPS);
     all[friendshipId] = friendship;
     writeLocal(LS_FRIENDSHIPS, all);
+  }
+
+  /** After a profile change: show the new name and photo to every friend */
+  async syncProfileToFriends(user: User): Promise<void> {
+    if (!db) return;
+    const firestore = db;
+    const snap = await getDocs(query(collection(firestore, 'friendships'), where('users', 'array-contains', user.id)));
+    const photo = sharedPhoto(user) ?? null;
+    const name = user.displayName || user.email.split('@')[0];
+    await Promise.all(snap.docs.map(d => {
+      const f = d.data() as Friendship;
+      const side = f.userA?.id === user.id ? 'userA' : f.userB?.id === user.id ? 'userB' : null;
+      if (!side) return Promise.resolve();
+      return updateDoc(d.ref, {
+        [`${side}.displayName`]: name,
+        [`${side}.photoURL`]: photo,
+        updatedAt: Date.now(),
+      }).catch(() => {});
+    }));
   }
 
   async removeFriend(userId: string, friendId: string): Promise<void> {
@@ -769,7 +798,7 @@ export class FriendsService {
       fromId: from.id,
       fromName: from.displayName || from.email.split('@')[0],
       fromEmail: from.email,
-      ...(from.photoURL ? { fromPhotoURL: from.photoURL } : {}),
+      ...(sharedPhoto(from) ? { fromPhotoURL: sharedPhoto(from) } : {}),
       toEmail,
       status: 'pending',
       createdAt: now,
@@ -892,7 +921,7 @@ export class FriendsService {
       id: host.id,
       displayName: host.displayName || host.email.split('@')[0],
       email: host.email,
-      ...(host.photoURL ? { photoURL: host.photoURL } : {}),
+      ...(sharedPhoto(host) ? { photoURL: sharedPhoto(host) } : {}),
       role: 'host',
       joinedAt: now,
       lastHeartbeat: now,
@@ -903,7 +932,7 @@ export class FriendsService {
       name: roomName,
       hostId: host.id,
       hostName: host.displayName || host.email.split('@')[0],
-      ...(host.photoURL ? { hostPhotoURL: host.photoURL } : {}),
+      ...(sharedPhoto(host) ? { hostPhotoURL: sharedPhoto(host) } : {}),
       status: 'active',
       currentTrack: null,
       playbackState: 'paused',
@@ -1024,7 +1053,7 @@ export class FriendsService {
           [`participants.${user.id}.serverHeartbeat`]: serverTimestamp(),
           [`participants.${user.id}.playbackState`]: playbackState,
           [`participants.${user.id}.displayName`]: user.displayName || user.email.split('@')[0],
-          [`participants.${user.id}.photoURL`]: user.photoURL || null,
+          [`participants.${user.id}.photoURL`]: sharedPhoto(user) || null,
         });
         if (pendingProbe === probe) {
           probe.t1 = Date.now();
@@ -1041,7 +1070,7 @@ export class FriendsService {
       lastHeartbeat: now,
       playbackState,
       displayName: user.displayName || user.email.split('@')[0],
-      photoURL: user.photoURL || null,
+      photoURL: sharedPhoto(user) || null,
     }).catch(() => {});
 
     const all = readLocal<ListeningRoom>(LS_ROOMS);
@@ -1246,7 +1275,7 @@ export class FriendsService {
       roomId,
       userId: user.id,
       displayName: user.displayName || user.email.split('@')[0],
-      ...(user.photoURL ? { photoURL: user.photoURL } : {}),
+      ...(sharedPhoto(user) ? { photoURL: sharedPhoto(user) } : {}),
       type,
       text,
       createdAt: Date.now(),

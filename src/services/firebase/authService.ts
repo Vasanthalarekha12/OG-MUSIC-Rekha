@@ -14,7 +14,7 @@ import {
   type User as FirebaseUser,
   type AuthError
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { deleteField, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './config';
 import type { User } from '../../types';
 
@@ -109,6 +109,7 @@ export const isFirebaseConfigured = (): boolean => {
 export const mapFirebaseUser = async (fbUser: FirebaseUser): Promise<User> => {
   let displayName = fbUser.displayName || '';
   let photoURL = fbUser.photoURL || '';
+  let photoThumbURL = '';
 
   // Extract from providerData if top-level fields are missing
   if ((!displayName || !photoURL) && fbUser.providerData?.length) {
@@ -127,6 +128,14 @@ export const mapFirebaseUser = async (fbUser: FirebaseUser): Promise<User> => {
         const data = snap.data();
         if (data.displayName && !displayName) displayName = data.displayName;
         if (data.photoURL && !photoURL) photoURL = data.photoURL;
+        // What the person set in Settings always wins over Google / sign-up values
+        if (data.customDisplayName) displayName = data.customDisplayName;
+        if (data.customPhotoURL) {
+          photoURL = data.customPhotoURL;
+          photoThumbURL = data.customPhotoThumb || '';
+        } else if (data.customPhotoRemoved) {
+          photoURL = '';
+        }
       }
     } catch {
       // Non-blocking Firestore lookup fallback
@@ -138,8 +147,15 @@ export const mapFirebaseUser = async (fbUser: FirebaseUser): Promise<User> => {
     email: fbUser.email || '',
     displayName: displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'User'),
     photoURL: photoURL || undefined,
+    ...(photoThumbURL ? { photoThumbURL } : {}),
   };
 };
+
+export interface ProfileUpdate {
+  displayName?: string;
+  /** New photo (already cropped & compressed), or null to remove the photo */
+  photo?: { full: string; thumb: string } | null;
+}
 
 const DEV_USERS_KEY = 'og_music_dev_users';
 const DEV_CURRENT_USER_KEY = 'og_music_current_user';
@@ -302,12 +318,59 @@ export const authService = {
       })().catch(console.warn);
     }
 
-    return {
+    const fallback: User = {
       id: fbUser.uid,
       email: fbUser.email || '',
       displayName: realDisplayName,
       photoURL: realPhotoURL || undefined,
     };
+    // Includes a name / photo the person set themselves in Settings
+    return mapFirebaseUser(fbUser).catch(() => fallback);
+  },
+
+  /** Change the signed-in person's name and/or photo */
+  async updateUserProfile(update: ProfileUpdate): Promise<User> {
+    const name = update.displayName?.trim();
+    if (update.displayName !== undefined && !name) throw new Error('Please enter a name.');
+    if (name && name.length > 40) throw new Error('Name is too long (40 letters max).');
+
+    if (!auth) {
+      // Local test mode
+      const current = getStoredDevCurrentUser();
+      if (!current) throw new Error('Please sign in again.');
+      const next: User = { ...current };
+      if (name) next.displayName = name;
+      if (update.photo === null) { delete next.photoURL; delete next.photoThumbURL; }
+      else if (update.photo) { next.photoURL = update.photo.full; next.photoThumbURL = update.photo.thumb; }
+      const users = getStoredDevUsers();
+      const key = (current.email || '').toLowerCase();
+      if (users[key]) { users[key].user = next; localStorage.setItem(DEV_USERS_KEY, JSON.stringify(users)); }
+      localStorage.setItem(DEV_CURRENT_USER_KEY, JSON.stringify(next));
+      notifyDevListeners(next);
+      return next;
+    }
+
+    const fbUser = auth.currentUser;
+    if (!fbUser) throw new Error('Please sign in again.');
+    if (!db) throw new Error('Profile changes need a connection. Please try again.');
+
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp(), profileUpdatedAt: serverTimestamp() };
+    if (name) patch.customDisplayName = name;
+    if (update.photo === null) {
+      patch.customPhotoURL = deleteField();
+      patch.customPhotoThumb = deleteField();
+      patch.customPhotoRemoved = true;
+    } else if (update.photo) {
+      patch.customPhotoURL = update.photo.full;
+      patch.customPhotoThumb = update.photo.thumb;
+      patch.customPhotoRemoved = deleteField();
+    }
+    await setDoc(doc(db, 'users', fbUser.uid), patch, { merge: true });
+    if (name) {
+      // Also on the sign-in account itself (shown by Firebase / Google screens)
+      try { await updateProfile(fbUser, { displayName: name }); } catch { /* Firestore copy is enough */ }
+    }
+    return mapFirebaseUser(fbUser);
   },
 
   // Process incoming redirect results when returning from Google OAuth

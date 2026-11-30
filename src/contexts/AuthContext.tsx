@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import type { User } from '../types';
 import { recommendationService } from '../services/recommendationService';
 import { authService, getAuthErrorMessage } from '../services/firebase/authService';
+import type { ProfileUpdate } from '../services/firebase/authService';
+import { friendsService } from '../services/friends/friendsService';
 
 interface AuthContextType {
   user: User | null;
@@ -17,6 +19,8 @@ interface AuthContextType {
   resetPassword: (email: string) => Promise<void>;
   confirmPasswordReset: (oobCode: string, newPassword: string) => Promise<void>;
   verifyResetCode: (oobCode: string) => Promise<string>;
+  /** Change name and/or photo; everyone (friends, rooms) sees the new one */
+  updateProfile: (update: ProfileUpdate) => Promise<User>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -147,6 +151,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return authService.verifyResetCode(oobCode);
   }, []);
 
+  const updateProfile = useCallback(async (update: ProfileUpdate): Promise<User> => {
+    const updated = await authService.updateUserProfile(update);
+    setUser(updated);
+    friendsService.syncProfileToFriends(updated).catch(() => {});
+    return updated;
+  }, []);
+
   const value = useMemo<AuthContextType>(() => ({
     user,
     isLoading,
@@ -159,8 +170,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     logout,
     resetPassword,
     confirmPasswordReset,
-    verifyResetCode
-  }), [user, isLoading, authError, isConfigured, login, register, loginWithGoogle, logout, resetPassword, confirmPasswordReset, verifyResetCode]);
+    verifyResetCode,
+    updateProfile
+  }), [user, isLoading, authError, isConfigured, login, register, loginWithGoogle, logout, resetPassword, confirmPasswordReset, verifyResetCode, updateProfile]);
 
   return (
     <AuthContext.Provider value={value}>

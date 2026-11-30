@@ -3,6 +3,8 @@ export interface User {
   email: string;
   displayName?: string;
   photoURL?: string;
+  /** Small (48px) version of a photo the person uploaded, used in shared places like rooms */
+  photoThumbURL?: string;
   createdAt?: unknown;
 }
 

@@ -599,3 +599,7 @@ input {
   .track-row__index { width: 20px !important; font-size: var(--text-sm) !important; }
   .track-row__duration { display: none; }
 }
+
+@media (max-width: 480px) {
+  .hide-on-mobile { display: none !important; }
+}
