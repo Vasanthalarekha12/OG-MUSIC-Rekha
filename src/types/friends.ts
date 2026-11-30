@@ -53,6 +53,11 @@ export interface RoomControlCommand {
   /** Sender's estimate of the server clock (ms) at the moment of the tap, so the host can
    *  make up for the time the command spent travelling. */
   serverAt?: number;
+  /** SEEK sent automatically by a member's phone once the song it started is sounding:
+   *  the host (and everyone) lines up with that phone. */
+  align?: boolean;
+  /** Song the align refers to */
+  trackId?: string;
   createdAt: number;
 }
 

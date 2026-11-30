@@ -48,7 +48,11 @@ export const LyricsView = ({ status, lyrics, currentTime, isPlaying = false, onS
     box.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
   }, [active]);
 
+  // Pinned to the lyrics area (absolute) so it really scrolls: with a plain height: 100% the box
+  // grew to the full lyrics length and the current line slid out of view instead of scrolling
   const boxStyle: React.CSSProperties = {
+    position: 'absolute',
+    inset: 0,
     width: '100%',
     height: '100%',
     overflowY: 'auto',

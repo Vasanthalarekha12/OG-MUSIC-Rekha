@@ -110,6 +110,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const lastSeekTimestampRef = useRef<number>(0);
   // Song this device started loading itself (listener with control) and is waiting for the room to confirm
   const pendingTrackRef = useRef<{ id: string; at: number } | null>(null);
+  // Song this device started playing itself; once it sounds, its exact position is sent so the
+  // host lines up with it (alignSent = done)
+  const myTrackStartRef = useRef<{ id: string; at: number; alignSent: boolean } | null>(null);
   const lastAppliedTrackKeyRef = useRef<string | null>(null);
   const lastAppliedVersionRef = useRef<number>(-1);
   // Bumped to make the listener re-apply the room state (e.g. after a command could not be sent)
@@ -237,16 +240,18 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
       const t = target as { song: Song; queue: QueueItem[]; index: number } | null;
       if (t) {
-        // Show and load the new song right away (paused at 0:00); it starts together with the room
+        // The song starts on THIS phone the moment it is tapped; the host and everyone else
+        // follow and line up with this phone's position (see the align step below)
         pendingTrackRef.current = { id: t.song.id, at: tappedAt };
+        myTrackStartRef.current = { id: t.song.id, at: tappedAt, alignSent: false };
         optimisticRef.current = null;
         lastSeekTimestampRef.current = tappedAt;
-        p.remotePlayTrack(t.song, 0, false, t.queue, t.index);
-        // Find the video here and hand it to the host, so the host skips the search and
-        // everybody plays exactly the same video
+        p.remotePlayTrack(t.song, 0, true, t.queue, t.index);
+        // Tell the host right away. If the video is already known on this phone (almost always
+        // for songs played before) it is included so the host skips the search; never wait long.
         const found = Promise.race([
           fullTrackResolver.resolveFullTrack(t.song).catch(() => null),
-          new Promise<null>(resolve => window.setTimeout(() => resolve(null), 4000)),
+          new Promise<null>(resolve => window.setTimeout(() => resolve(null), 150)),
         ]);
         found.then(ytId => {
           const song: Song = ytId ? { ...t.song, youtubeId: ytId, sourceType: 'youtube' } : t.song;
@@ -266,6 +271,32 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     });
     return () => setRemoteControlSender(null);
   }, [listenerHasControl, roomIdForControl, user, setRemoteControlSender]);
+
+  // Shared control: once the song this member started is actually sounding here, send its exact
+  // position so the host (and so everyone) plays from the same spot
+  useEffect(() => {
+    const mine = myTrackStartRef.current;
+    if (!listenerHasControl || !roomIdForControl || !user || !mine || mine.alignSent) return;
+    if (player.playbackVerifiedState !== 'PLAYING' || player.currentTrack?.id !== mine.id) return;
+    if (Date.now() - mine.at > 20000) { myTrackStartRef.current = null; return; }
+    mine.alignSent = true;
+    player.getExactTime().then(pos => {
+      const offset = getServerClockOffset();
+      const now = Date.now();
+      const command: RoomControlCommand = {
+        id: `${user.id}_${now}_align`,
+        by: user.id,
+        byName: user.displayName || (user.email || 'Friend').split('@')[0],
+        action: 'SEEK',
+        position: pos,
+        align: true,
+        trackId: mine.id,
+        ...(offset !== null ? { serverAt: now + offset } : {}),
+        createdAt: now,
+      };
+      friendsService.sendControlCommand(roomIdForControl, command).catch(() => {});
+    }).catch(() => {});
+  }, [listenerHasControl, roomIdForControl, user, player.playbackVerifiedState, player.currentTrack?.id]);
 
   // 1. Restore active room from localStorage on mount / user change
   useEffect(() => {
@@ -400,6 +431,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const lastTrackIdRef = useRef<string | null>(null);
   // Position a co-controller paused at; used by the next PAUSE broadcast instead of the host's own time
   const hostPositionOverrideRef = useRef<number | null>(null);
+  // A member's phone is already playing the song they picked: where it was, and when
+  const pendingAlignRef = useRef<{ trackId: string; position: number; serverAt?: number; at: number } | null>(null);
 
   const pushHostState = async (
     reason: string,
@@ -493,7 +526,21 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (!isHost || !activeRoom || !user) return;
     if (player.playbackVerifiedState !== 'PLAYING') return;
-    const t = window.setTimeout(() => pushHostStateRef.current('anchor_playing', { playbackState: 'playing' }), 300);
+    const t = window.setTimeout(() => {
+      // A member started this song on their phone: join their position instead of 0:00
+      const align = pendingAlignRef.current;
+      const p = playerRef.current;
+      if (align && p.currentTrack?.id === align.trackId && Date.now() - align.at < 20000) {
+        pendingAlignRef.current = null;
+        const offset = getServerClockOffset();
+        const elapsed = align.serverAt !== undefined && offset !== null
+          ? Math.max(0, (Date.now() + offset - align.serverAt) / 1000)
+          : (Date.now() - align.at) / 1000;
+        p.seek(align.position + Math.min(elapsed, 15)); // broadcasts the SEEK to everyone
+        return;
+      }
+      pushHostStateRef.current('anchor_playing', { playbackState: 'playing' });
+    }, 50);
     return () => window.clearTimeout(t);
   }, [isHost, activeRoom?.id, user, player.playbackVerifiedState]);
 
@@ -562,7 +609,18 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           p.previous();
           break;
         case 'SEEK':
-          if (typeof cmd.position === 'number') p.seek(cmd.position + (p.isPlaying ? travel : 0));
+          if (typeof cmd.position !== 'number') break;
+          if (cmd.align) {
+            // The member's phone is playing the song it picked. If this device is already playing
+            // it, jump to where they are; otherwise do it the moment it starts (see 5c).
+            if (p.currentTrack?.id === cmd.trackId && p.playbackVerifiedState === 'PLAYING') {
+              p.seek(cmd.position + travel);
+            } else {
+              pendingAlignRef.current = { trackId: cmd.trackId || '', position: cmd.position, serverAt: cmd.serverAt, at: Date.now() };
+            }
+            break;
+          }
+          p.seek(cmd.position + (p.isPlaying ? travel : 0));
           break;
         case 'ADD_TO_QUEUE':
           if (cmd.song) {
@@ -661,7 +719,13 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     // Keep the up-next list identical to the host's (songs added, reordered, removed)
     p.remoteSyncQueue(room.queue || [], room.queueIndex ?? 0);
 
-    if (!shouldPlay) {
+    const myStart = myTrackStartRef.current;
+    const iStartedThis = Boolean(myStart && myStart.id === remoteTrack.id && Date.now() - myStart.at < 20000);
+    const hostStillLoading = (room.lastCommandId || '').startsWith('TRACK_CHANGE') || (room.lastCommandId || '').startsWith('natural_next');
+    if (!shouldPlay && iStartedThis && hostStillLoading) {
+      // The host is still loading the song this phone already plays: keep playing, the host will
+      // line up with us in a moment
+    } else if (!shouldPlay) {
       // b) Host paused. Only move if we're noticeably off (a needless seek causes a stutter)
       const basePos = room.basePosition || 0;
       if (Math.abs(p.currentTime - basePos) > 0.4) p.remotePause(basePos);
@@ -702,6 +766,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         setIsSynced(false);
         if (!p.isPlaying || p.buffering || p.loading) return;
       }
+      // The room still describes another song (host is switching): nothing to compare yet
+      if (p.currentTrack?.id !== room.currentTrack.id) return;
       const expected = expectedHostPosition(room);
       const actual = await p.getExactTime();
       const drift = Math.abs(actual - expected);
