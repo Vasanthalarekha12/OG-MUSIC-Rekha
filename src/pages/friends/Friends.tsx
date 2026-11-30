@@ -130,6 +130,7 @@ export const Friends = () => {
         admitted = true;
         unsubReq();
         setWorkflowState('APPROVED');
+        // Join right away (no waiting on a confirmation animation)
         setTimeout(async () => {
           setWorkflowState('JOINING');
           setIsJoiningRoom(true);
@@ -144,7 +145,7 @@ export const Friends = () => {
             setWorkflowState('FAILED');
             setWorkflowError('Admission approved, but connecting to room timed out. Please click Retry.');
           }
-        }, 400);
+        }, 0);
       } else if (updatedReq?.status === 'rejected') {
         unsubReq();
         setWorkflowState('REJECTED');
@@ -157,6 +158,7 @@ export const Friends = () => {
         admitted = true;
         unsubRoom();
         setWorkflowState('APPROVED');
+        // Join right away (no waiting on a confirmation animation)
         setTimeout(async () => {
           setWorkflowState('JOINING');
           setIsJoiningRoom(true);
@@ -168,7 +170,7 @@ export const Friends = () => {
             setActiveTab('room');
             if (token) navigate('/friends', { replace: true });
           }
-        }, 400);
+        }, 0);
       }
     });
 

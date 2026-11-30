@@ -3,6 +3,8 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
+  getDocFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -18,6 +20,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { onAppResume } from '../firebase/resume';
 import type { User, Song, QueueItem } from '../../types';
 import type {
   ListeningRoom,
@@ -393,8 +396,10 @@ export class FriendsService {
     const newStatus = accept ? 'accepted' : 'rejected';
     const now = Date.now();
 
-    // 1. Update Request status in Firestore
-    if (db) {
+    // 1. Update Request status in Firestore. When accepting, this happens only AFTER the guest has
+    //    been added to the room, so their phone finds them inside on the first look (no retry wait).
+    const markRequest = async () => {
+      if (!db) return;
       try {
         await updateDoc(doc(db, 'roomJoinRequests', request.id), {
           status: newStatus,
@@ -403,7 +408,8 @@ export class FriendsService {
       } catch (err) {
         console.warn('Firestore respond request fallback:', err);
       }
-    }
+    };
+    if (!accept) await markRequest();
 
     // 2. Local store update
     const reqs = readLocal<RoomJoinRequest>(LS_REQUESTS);
@@ -468,6 +474,8 @@ export class FriendsService {
         await this.saveRoom(updatedRoom);
       }
 
+      await markRequest();
+
       // 5. Establish permanent Friendship
       await this.createFriendship(host, {
         id: request.userId,
@@ -510,15 +518,30 @@ export class FriendsService {
           collection(db, 'roomJoinRequests'),
           where('hostId', '==', hostId)
         );
-        unsubFirestore = onSnapshot(q, (snapshot) => {
+        const apply = (docs: { data: () => unknown }[]) => {
           // Exactly what is in the cloud now (removed requests are dropped too)
           activeRequestsMap.clear();
-          for (const docSnap of snapshot.docs) {
+          for (const docSnap of docs) {
             const data = docSnap.data() as RoomJoinRequest;
             activeRequestsMap.set(data.id, data);
           }
           emit();
-        }, (err) => console.warn('Join request listener error:', err));
+        };
+        const unsubLive = onSnapshot(q, (snapshot) => apply(snapshot.docs),
+          (err) => console.warn('Join request listener error:', err));
+        // Safety net: if the phone's live connection is asleep, still see a request within ~3s.
+        // (Asks the server directly; cheap: only this host's few requests.)
+        let polling = false;
+        const check = () => {
+          if (polling || document.visibilityState !== 'visible') return;
+          // Only while running a room (nobody else can receive join requests)
+          if (!localStorage.getItem('og_music_active_room_id')) return;
+          polling = true;
+          getDocsFromServer(q).then(s => apply(s.docs)).catch(() => {}).finally(() => { polling = false; });
+        };
+        const timer = window.setInterval(check, 3000);
+        const unsubResume = onAppResume(check);
+        unsubFirestore = () => { unsubLive(); window.clearInterval(timer); unsubResume(); };
       } catch {}
     }
 
@@ -620,12 +643,29 @@ export class FriendsService {
     let unsubFirestore = () => {};
     if (db) {
       try {
-        unsubFirestore = onSnapshot(doc(db, 'roomJoinRequests', requestId), (snap) => {
+        const ref = doc(db, 'roomJoinRequests', requestId);
+        const unsubLive = onSnapshot(ref, (snap) => {
           if (isFinished) return;
           if (snap.exists()) {
             callback(snap.data() as RoomJoinRequest);
           }
         }, () => {});
+        // Safety net: the host's answer arrives within ~3s even if the live connection is asleep
+        let lastStatus = '';
+        const check = () => {
+          if (isFinished || document.visibilityState !== 'visible') return;
+          getDocFromServer(ref).then(snap => {
+            if (isFinished || !snap.exists()) return;
+            const req = snap.data() as RoomJoinRequest;
+            if (req.status !== 'pending' && req.status !== lastStatus) {
+              lastStatus = req.status;
+              callback(req);
+            }
+          }).catch(() => {});
+        };
+        const timer = window.setInterval(check, 3000);
+        const unsubResume = onAppResume(check);
+        unsubFirestore = () => { unsubLive(); window.clearInterval(timer); unsubResume(); };
       } catch {}
     }
 

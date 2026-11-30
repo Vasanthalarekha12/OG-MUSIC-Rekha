@@ -8,6 +8,7 @@ import {
   connectAuthEmulator,
   type Auth
 } from 'firebase/auth';
+import { installResumeReconnect } from './resume';
 import { getFirestore, initializeFirestore, connectFirestoreEmulator, Firestore } from 'firebase/firestore';
 
 // Local testing: `npm run emulators` + `npm run dev:emulators` runs the whole app against
@@ -61,6 +62,9 @@ try {
       // Already initialized (HMR)
       db = getFirestore(app);
     }
+
+    // Reconnect at once when the app comes back from the background (see resume.ts)
+    if (db) installResumeReconnect(db);
 
     if (USE_EMULATORS && auth && db) {
       try {

@@ -851,11 +851,11 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const joinRoomSession = async (roomId: string): Promise<boolean> => {
     if (!user) return false;
 
-    // Retry fetching room up to 10 times (at 400ms interval = 4s total)
+    // Retry fetching the room briefly (up to ~4s) in case the host's write hasn't landed yet
     let room = await friendsService.getRoom(roomId);
-    let retries = 10;
+    let retries = 25;
     while (retries > 0 && (!room || room.status !== 'active' || !room.participants?.[user.id])) {
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 150));
       room = await friendsService.getRoom(roomId);
       retries--;
     }
