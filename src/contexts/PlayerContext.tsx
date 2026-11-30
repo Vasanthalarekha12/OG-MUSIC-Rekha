@@ -73,6 +73,13 @@ interface PlayerContextType {
   isListenerMode: boolean;
   setIsListenerMode: (enabled: boolean) => void;
   setOnPlaybackBroadcast: (callback: ((event: PlaybackBroadcastEvent) => void) | null) => void;
+  /** Exact playback position read straight from the active engine (not the 500ms-polled state). */
+  getExactTime: () => Promise<number>;
+  /** Listen-together: host-driven commands applied on a listener device (bypass listener-mode locks). */
+  remotePlayTrack: (song: Song, startAt: number, shouldPlay: boolean, queue?: QueueItem[], queueIndex?: number) => void;
+  remoteResume: (position?: number) => void;
+  remotePause: (position?: number) => void;
+  remoteSeek: (position: number) => void;
   addToQueue: (song: Song) => void;
   playNext: (song: Song) => void;
   removeFromQueue: (id: string) => void;
@@ -137,6 +144,17 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const ytPlayerRef = useRef<YouTubePlayer | null>(null);
   const recordedTrackIdRef = useRef<string | null>(null);
   const broadcastCallbackRef = useRef<((event: PlaybackBroadcastEvent) => void) | null>(null);
+  // Incremented on every track load so a slow, older resolution can never override a newer click
+  const loadRequestIdRef = useRef(0);
+  // Position (seconds) the next loaded direct-audio source should start from
+  const pendingStartRef = useRef(0);
+  // Whether the track being loaded should auto-play (listeners joining a paused room => false)
+  const pendingAutoPlayRef = useRef(true);
+  const autoplayCheckTimerRef = useRef<number | null>(null);
+  // A video requested before the hidden YouTube player finished initialising (e.g. rejoining a room on page load)
+  const pendingYtLoadRef = useRef<{ videoId: string; startAt: number } | null>(null);
+  const currentTrackRef = useRef<Song | null>(null);
+  useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
 
   const setOnPlaybackBroadcast = useCallback((callback: ((event: PlaybackBroadcastEvent) => void) | null) => {
     broadcastCallbackRef.current = callback;
@@ -147,6 +165,10 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     const audio = audioEngine.audio;
 
     const onLoadedMetadata = () => {
+      if (pendingStartRef.current > 0) {
+        try { audio.currentTime = pendingStartRef.current; } catch {}
+        pendingStartRef.current = 0;
+      }
       const canonicalDur = currentTrack?.originalDuration || currentTrack?.duration;
       if (canonicalDur && canonicalDur > 30) {
         setDuration(canonicalDur);
@@ -357,6 +379,10 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
     audioEngine.audio.src = song.audioUrl;
     audioEngine.audio.load();
+    if (!pendingAutoPlayRef.current) {
+      setLoading(false);
+      return;
+    }
     audioEngine.audio.play().catch(e => {
       if (e.name === 'AbortError') return;
       if (e.name === 'NotAllowedError') {
@@ -372,7 +398,46 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     });
   }, []);
 
-  const loadAndPlayTrack = useCallback(async (song: Song) => {
+  // Loads a YouTube video into the hidden engine at an exact start position
+  const loadYouTubeVideo = useCallback((videoId: string, startAt: number = 0) => {
+    const yt = ytPlayerRef.current;
+    if (!yt) {
+      pendingYtLoadRef.current = { videoId, startAt };
+      return;
+    }
+    pendingYtLoadRef.current = null;
+    const autoPlay = pendingAutoPlayRef.current;
+    if (autoPlay) {
+      yt.loadVideoById({ videoId, startSeconds: Math.max(0, startAt) });
+      setIsPlaying(true);
+    } else {
+      yt.cueVideoById({ videoId, startSeconds: Math.max(0, startAt) });
+      setIsPlaying(false);
+      setLoading(false);
+      setPlaybackVerifiedState('PAUSED');
+    }
+
+    // Autoplay-block detection: browsers (esp. mobile) refuse to start audio without a user
+    // gesture. If the video is still unstarted/cued after a few seconds, surface the
+    // "Enable Room Audio" button instead of silently showing a playing state.
+    if (autoplayCheckTimerRef.current) window.clearTimeout(autoplayCheckTimerRef.current);
+    if (autoPlay) {
+      autoplayCheckTimerRef.current = window.setTimeout(async () => {
+        try {
+          const state = await ytPlayerRef.current?.getPlayerState();
+          if (state === -1 || state === 5) {
+            setIsAudioUnlocked(false);
+            setIsPlaying(false);
+            setLoading(false);
+          }
+        } catch {}
+      }, 4000);
+    }
+  }, []);
+
+  const loadAndPlayTrack = useCallback(async (song: Song, startAt: number = 0, autoPlay: boolean = true) => {
+    const requestId = ++loadRequestIdRef.current;
+    pendingAutoPlayRef.current = autoPlay;
     setCurrentTrack(song);
     setError(null);
     setLoading(true);
@@ -407,10 +472,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
       audioEngine.audio.pause();
       audioEngine.audio.removeAttribute('src');
       audioEngine.audio.load();
-      if (ytPlayerRef.current) {
-        ytPlayerRef.current.loadVideoById(directYtId);
-        setIsPlaying(true);
-      }
+      loadYouTubeVideo(directYtId, startAt);
       broadcastTrack(fullSong);
       return;
     }
@@ -420,6 +482,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     if (fullTrackResolver.isPreviewAudio(song)) {
       try {
         const resolvedYtId = await fullTrackResolver.resolveFullTrack(song);
+        // A newer track was requested while we were resolving — drop this result
+        if (requestId !== loadRequestIdRef.current) return;
         if (resolvedYtId) {
           const resolvedSong: Song = { ...song, youtubeId: resolvedYtId, sourceType: 'youtube' };
           setCurrentTrack(resolvedSong);
@@ -427,11 +491,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
           audioEngine.audio.pause();
           audioEngine.audio.removeAttribute('src');
           audioEngine.audio.load();
-          if (ytPlayerRef.current) {
-            ytPlayerRef.current.loadVideoById(resolvedYtId);
-            setIsPlaying(true);
-            setLoading(false);
-          }
+          loadYouTubeVideo(resolvedYtId, startAt);
           broadcastTrack(resolvedSong);
           return;
         }
@@ -440,11 +500,17 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
       }
     }
 
-    // 3. Fallback to direct full audio
+    if (requestId !== loadRequestIdRef.current) return;
+
+    // 3. Fallback to direct audio (30s preview only if no full source could be resolved)
+    if (fullTrackResolver.isPreviewAudio(song) && song.audioUrl) {
+      console.warn('[Player] Full song unavailable (YouTube search failed or quota exhausted) - playing preview for:', song.title);
+    }
+    pendingStartRef.current = startAt;
     setPlaybackVerifiedState('SOURCE_READY');
     playDirectAudio(song);
     broadcastTrack(song);
-  }, [playDirectAudio, isListenerMode, queue, queueIndex, isShuffle, repeatMode]);
+  }, [playDirectAudio, loadYouTubeVideo, isListenerMode, queue, queueIndex, isShuffle, repeatMode]);
 
   const play = useCallback((song?: Song, context?: DiscoveryContext) => {
     if (song) {
@@ -864,6 +930,66 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [currentTrack, togglePlay, previous, next]);
 
+  const getExactTime = useCallback(async (): Promise<number> => {
+    const track = currentTrackRef.current;
+    if (track?.sourceType === 'youtube' && ytPlayerRef.current) {
+      try {
+        const t = await ytPlayerRef.current.getCurrentTime();
+        if (typeof t === 'number' && !isNaN(t)) return t;
+      } catch {}
+    }
+    return audioEngine.audio.currentTime || 0;
+  }, []);
+
+  const remotePlayTrack = useCallback((
+    song: Song,
+    startAt: number,
+    shouldPlay: boolean,
+    remoteQueue?: QueueItem[],
+    remoteQueueIndex?: number
+  ) => {
+    if (remoteQueue && remoteQueue.length > 0) {
+      setQueue(remoteQueue);
+      setQueueIndex(typeof remoteQueueIndex === 'number' ? remoteQueueIndex : 0);
+    } else {
+      setQueue([{ id: `${Date.now()}`, song }]);
+      setQueueIndex(0);
+    }
+    loadAndPlayTrack(song, startAt, shouldPlay);
+  }, [loadAndPlayTrack]);
+
+  const remoteSeek = useCallback((position: number) => {
+    const t = Math.max(0, position);
+    if (currentTrackRef.current?.sourceType === 'youtube') {
+      ytPlayerRef.current?.seekTo(t, true);
+    } else {
+      try { audioEngine.audio.currentTime = t; } catch {}
+    }
+    setCurrentTime(t);
+  }, []);
+
+  const remoteResume = useCallback((position?: number) => {
+    if (typeof position === 'number') remoteSeek(position);
+    if (currentTrackRef.current?.sourceType === 'youtube') {
+      ytPlayerRef.current?.playVideo();
+    } else {
+      audioEngine.audio.play().catch((e) => {
+        if (e?.name === 'NotAllowedError') setIsAudioUnlocked(false);
+      });
+    }
+  }, [remoteSeek]);
+
+  const remotePause = useCallback((position?: number) => {
+    // Seek first, then pause: pausing before a seek leaves YouTube reporting "buffering"
+    if (typeof position === 'number') remoteSeek(position);
+    if (currentTrackRef.current?.sourceType === 'youtube') {
+      ytPlayerRef.current?.pauseVideo();
+    } else {
+      audioEngine.audio.pause();
+    }
+    setIsPlaying(false);
+  }, [remoteSeek]);
+
   const unlockAudio = useCallback(async (): Promise<boolean> => {
     try {
       const ok = await audioEngine.initWebAudio();
@@ -934,6 +1060,11 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
         isListenerMode,
         setIsListenerMode,
         setOnPlaybackBroadcast,
+        getExactTime,
+        remotePlayTrack,
+        remoteResume,
+        remotePause,
+        remoteSeek,
         addToQueue,
         playNext,
         removeFromQueue,
@@ -966,12 +1097,21 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
           }}
           onReady={(e) => {
             ytPlayerRef.current = e.target;
+            if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__ogYt = e.target;
+            const pending = pendingYtLoadRef.current;
+            if (pending) {
+              window.setTimeout(() => loadYouTubeVideo(pending.videoId, pending.startAt), 0);
+            }
             e.target.setVolume(volume * 100);
             if (isMuted) e.target.mute();
           }}
           onStateChange={(e) => {
             // 1=playing, 2=paused, 0=ended, 3=buffering
             if (e.data === 1) {
+              if (autoplayCheckTimerRef.current) {
+                window.clearTimeout(autoplayCheckTimerRef.current);
+                autoplayCheckTimerRef.current = null;
+              }
               setIsPlaying(true);
               setLoading(false);
               setBuffering(false);
@@ -992,9 +1132,31 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
               setPlaybackVerifiedState('BUFFERING');
             }
           }}
-          onError={(e) => {
+          onError={async (e) => {
             // Ignore error 2 (invalid parameters) if we just loaded an empty ID on startup
             if (e.data === 2) return;
+            const track = currentTrackRef.current;
+            // 100 = removed/private, 101/150 = owner disabled embedding, 5 = HTML5 player error.
+            // Try the next best full-length candidate instead of falling back to a 30s preview.
+            if (track && track.youtubeId && [5, 100, 101, 150].includes(Number(e.data))) {
+              const failedId = track.youtubeId;
+              const requestId = loadRequestIdRef.current;
+              try {
+                const nextId = await fullTrackResolver.resolveNextCandidate(track, failedId);
+                if (requestId === loadRequestIdRef.current && nextId && nextId !== failedId) {
+                  const fixed: Song = { ...track, youtubeId: nextId, sourceType: 'youtube' };
+                  setCurrentTrack(fixed);
+                  loadYouTubeVideo(nextId, 0);
+                  if (!isListenerMode && broadcastCallbackRef.current) {
+                    broadcastCallbackRef.current({
+                      type: 'TRACK_CHANGE', track: fixed, position: 0, queue, queueIndex,
+                      shuffle: isShuffle, repeat: repeatMode,
+                    });
+                  }
+                  return;
+                }
+              } catch {}
+            }
             if (currentTrack?.audioUrl) {
               console.warn('YouTube stream fallback to direct audio for track:', currentTrack.title);
               playDirectAudio(currentTrack);

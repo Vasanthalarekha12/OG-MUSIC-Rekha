@@ -17,8 +17,63 @@ export const normalizeYouTubeVideo = (item: YouTubeSearchResult): Song => {
   };
 };
 
+interface KeylessVideo {
+  id: string;
+  title: string;
+  channel: string;
+  duration: number;
+}
+
+const keylessToSong = (v: KeylessVideo): Song => ({
+  id: v.id,
+  sourceType: 'youtube',
+  title: v.title,
+  artistId: `yt-${v.channel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+  artistName: v.channel || 'YouTube',
+  coverUrl: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+  embedUrl: `https://www.youtube.com/embed/${v.id}`,
+  videoUrl: `https://www.youtube.com/watch?v=${v.id}`,
+  ...(v.duration ? { duration: v.duration, originalDuration: v.duration } : {}),
+});
+
+/**
+ * Key-free fallback (served by /api/yt-search — a Vercel function in production and a
+ * Vite middleware in development). Used whenever the Data API key is missing, disabled
+ * or out of quota, so search, trending and full-song playback keep working.
+ */
+async function keylessSearch(query: string, maxResults: number): Promise<Song[]> {
+  const cacheKey = `keyless_${query}_${maxResults}`;
+  const items = await youtubeCache.getOrFetch<KeylessVideo[]>(cacheKey, async () => {
+    const res = await fetch(`/api/yt-search?q=${encodeURIComponent(query)}&limit=${Math.min(maxResults, 20)}`);
+    if (!res.ok) throw new Error(`Keyless YouTube search failed: ${res.status}`);
+    const data = await res.json();
+    return (data.items || []) as KeylessVideo[];
+  }, { ttlSeconds: 86400 });
+  return items.map(keylessToSong);
+}
+
+// Once the API key fails (disabled / quota), skip it for this session instead of paying a failed request every time
+let apiKeyUnavailable = !YOUTUBE_API_KEY;
+const markApiFailure = (err: unknown) => {
+  if (err instanceof Error && /403|401|quota|missing/i.test(err.message)) apiKeyUnavailable = true;
+};
+
 class YouTubeService {
   async search(query: string, maxResults: number = 24, pageToken?: string): Promise<{ items: Song[], nextPageToken?: string }> {
+    if (apiKeyUnavailable) {
+      // Keyless search has no pagination: first page only
+      return { items: pageToken ? [] : await keylessSearch(query, maxResults) };
+    }
+    try {
+      return await this.searchWithApi(query, maxResults, pageToken);
+    } catch (err) {
+      markApiFailure(err);
+      console.warn('[YouTube] Data API unavailable, using key-free search:', err instanceof Error ? err.message : err);
+      return { items: pageToken ? [] : await keylessSearch(query, maxResults) };
+    }
+  }
+
+  private async searchWithApi(query: string, maxResults: number, pageToken?: string): Promise<{ items: Song[], nextPageToken?: string }> {
     if (!YOUTUBE_API_KEY) throw new Error('YouTube API Key is missing.');
     
     const cacheKey = `search_${query}_${maxResults}_${pageToken || ''}`;
@@ -43,6 +98,16 @@ class YouTubeService {
   }
 
   async getTrendingMusic(regionCode: string = 'IN', maxResults: number = 12): Promise<Song[]> {
+    if (apiKeyUnavailable) return keylessSearch(`trending songs ${regionCode === 'IN' ? 'india' : regionCode} this week official video`, maxResults);
+    try {
+      return await this.getTrendingWithApi(regionCode, maxResults);
+    } catch (err) {
+      markApiFailure(err);
+      return keylessSearch(`trending songs ${regionCode === 'IN' ? 'india' : regionCode} this week official video`, maxResults);
+    }
+  }
+
+  private async getTrendingWithApi(regionCode: string, maxResults: number): Promise<Song[]> {
     if (!YOUTUBE_API_KEY) throw new Error('YouTube API Key is missing.');
     
     const cacheKey = `trending_${regionCode}_${maxResults}`;
@@ -58,6 +123,22 @@ class YouTubeService {
   }
 
   async getCategoryMusic(category: string, maxResults: number = 12): Promise<Song[]> {
+    try {
+      if (apiKeyUnavailable) throw new Error('YouTube API Key is missing.');
+      return await this.getCategoryWithApi(category, maxResults);
+    } catch (err) {
+      markApiFailure(err);
+      const queryMap: Record<string, string> = {
+        'Telugu': 'Telugu hit songs official music video',
+        'Workout': 'Workout motivation music',
+        'Devotional': 'Devotional songs bhakti',
+        'Chill': 'Chill relaxing lo-fi music'
+      };
+      return keylessSearch(queryMap[category] || `${category} popular songs music video`, maxResults);
+    }
+  }
+
+  private async getCategoryWithApi(category: string, maxResults: number): Promise<Song[]> {
     if (!YOUTUBE_API_KEY) throw new Error('YouTube API Key is missing.');
     
     // Convert generic category to a targeted YouTube query
@@ -86,7 +167,7 @@ class YouTubeService {
     const cacheKey = `video_meta_${videoId}`;
     try {
       const song = await youtubeCache.getOrFetch<Song | null>(cacheKey, async () => {
-        if (YOUTUBE_API_KEY) {
+        if (YOUTUBE_API_KEY && !apiKeyUnavailable) {
           try {
             const url = `${YOUTUBE_API_BASE}/videos?part=snippet&id=${encodeURIComponent(videoId)}&key=${YOUTUBE_API_KEY}`;
             const res = await fetch(url);

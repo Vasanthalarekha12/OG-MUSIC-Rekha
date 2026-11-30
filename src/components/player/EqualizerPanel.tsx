@@ -114,8 +114,12 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
     setPreAmp,
     loudnessEnabled,
     setLoudnessEnabled,
-    webAudioSupported
+    webAudioSupported,
+    currentTrack
   } = usePlayer();
+  // Browsers never expose a YouTube iframe's audio to Web Audio, so EQ/pre-amp/loudness
+  // only shape direct audio sources. Say so instead of pretending the DSP is active.
+  const isStreamedTrack = currentTrack?.sourceType === 'youtube';
   const [activePreset, setActivePreset] = useState<string>('Custom');
 
   const handleSliderChange = (index: number, value: number) => {
@@ -173,8 +177,10 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <Settings2 size={20} strokeWidth={2} color="var(--text-secondary)" />
-          <span style={{ fontSize: '13px', fontWeight: 600, color: webAudioSupported ? 'var(--brand-red)' : 'var(--text-secondary)' }}>
-            {webAudioSupported ? 'Hi-Res Audio DSP Active' : 'Direct Audio'}
+          <span style={{ fontSize: '13px', fontWeight: 600, color: webAudioSupported && !isStreamedTrack ? 'var(--brand-red)' : 'var(--text-secondary)' }}>
+            {isStreamedTrack
+              ? 'EQ applies to direct audio only'
+              : webAudioSupported ? 'Audio DSP Active' : 'Direct Audio'}
           </span>
         </div>
         <button onClick={onClose} style={{ color: 'var(--text-secondary)' }}>

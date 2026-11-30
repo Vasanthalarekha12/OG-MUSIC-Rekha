@@ -20,6 +20,7 @@ export interface RoomParticipant {
   joinedAt: number;
   lastHeartbeat: number;
   playbackState?: 'idle' | 'buffering' | 'playing' | 'paused' | 'failed';
+  serverHeartbeat?: unknown; // Firestore server timestamp (used for clock-offset estimation)
 }
 
 export interface ListeningRoom {
@@ -32,7 +33,8 @@ export interface ListeningRoom {
   currentTrack: Song | null;
   playbackState: 'playing' | 'paused';
   basePosition: number; // authoritative position in seconds
-  baseTimestamp: number; // ms timestamp when basePosition was authoritative
+  baseTimestamp: number; // ms timestamp (host clock) when basePosition was authoritative
+  baseServerTime?: unknown; // Firestore server timestamp of the same moment (clock-skew free)
   stateVersion: number;
   queue: QueueItem[];
   queueIndex: number;
@@ -95,4 +97,27 @@ export interface Friendship {
   status: 'accepted' | 'blocked';
   createdAt: number;
   updatedAt: number;
+}
+
+export interface FriendRequest {
+  id: string; // `${fromId}_${toEmail}`
+  fromId: string;
+  fromName: string;
+  fromEmail: string;
+  fromPhotoURL?: string;
+  toEmail: string; // always lowercased
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RoomMessage {
+  id: string;
+  roomId: string;
+  userId: string;
+  displayName: string;
+  photoURL?: string;
+  type: 'text' | 'reaction';
+  text: string; // message text, or the emoji for reactions
+  createdAt: number;
 }

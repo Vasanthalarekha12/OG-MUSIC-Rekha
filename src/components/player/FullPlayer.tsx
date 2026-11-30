@@ -270,10 +270,14 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                       borderRadius: '4px' 
                     }}
                   >
-                    OG MASTER
+                    {currentTrack.sourceType === 'youtube' ? 'FULL SONG' : (currentTrack.isPreview || /apple\.com|mzstatic/.test(currentTrack.audioUrl || '')) ? 'PREVIEW' : 'OG MASTER'}
                   </span>
                   <span style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.45)', fontWeight: 600 }}>
-                    24-BIT / 48kHz LOSSLESS
+                    {currentTrack.sourceType === 'youtube'
+                      ? 'HD STREAM'
+                      : (currentTrack.isPreview || /apple\.com|mzstatic/.test(currentTrack.audioUrl || ''))
+                        ? '30s SAMPLE · FULL SONG UNAVAILABLE'
+                        : 'DIRECT AUDIO STREAM'}
                   </span>
                 </div>
               </div>

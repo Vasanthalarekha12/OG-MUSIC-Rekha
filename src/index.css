@@ -424,3 +424,9 @@ input {
 }
 
 
+
+/* Shared spinner animation (used by loading indicators across pages) */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

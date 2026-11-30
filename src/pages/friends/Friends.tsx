@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Users,
@@ -17,12 +17,15 @@ import {
   LogOut,
   RefreshCw,
   MessageCircle,
+  Mail,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFriends } from '../../contexts/FriendsContext';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { friendsService } from '../../services/friends/friendsService';
 import type { RoomInvitation, InvitationWorkflowState } from '../../types/friends';
+import { RoomChat } from '../../components/friends/RoomChat';
 import './Friends.css';
 
 const formatDuration = (seconds: number) => {
@@ -61,7 +64,32 @@ export const Friends = () => {
     acceptJoinRequest,
     rejectJoinRequest,
     removeFriend,
+    incomingFriendRequests,
+    outgoingFriendRequests,
+    sendFriendRequest,
+    respondToFriendRequest,
+    cancelFriendRequest,
   } = useFriends();
+
+  const [friendEmail, setFriendEmail] = useState('');
+  const [isSendingFriendReq, setIsSendingFriendReq] = useState(false);
+  const [friendReqMsg, setFriendReqMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleSendFriendRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!friendEmail.trim() || isSendingFriendReq) return;
+    setIsSendingFriendReq(true);
+    setFriendReqMsg(null);
+    try {
+      const req = await sendFriendRequest(friendEmail);
+      setFriendReqMsg({ ok: true, text: `Friend request sent to ${req.toEmail}. They'll see it when they open OG MUSIC.` });
+      setFriendEmail('');
+    } catch (err) {
+      setFriendReqMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not send friend request.' });
+    } finally {
+      setIsSendingFriendReq(false);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<'room' | 'friends' | 'requests' | 'invite'>('room');
   const [copied, setCopied] = useState(false);
@@ -70,13 +98,22 @@ export const Friends = () => {
   const [workflowState, setWorkflowState] = useState<InvitationWorkflowState>('INVITED');
   const [workflowError, setWorkflowError] = useState<string | null>(null);
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
+  // Cleanup for the "waiting for host" listeners started by the Request button
+  const requestListenerCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    requestListenerCleanupRef.current?.();
+  }, []);
 
   // Listen for host's admission response or direct participant addition
   const listenForHostResponse = (roomId: string) => {
     if (!user) return () => {};
+    // Both the request listener and the room listener can detect admission — join only once
+    let admitted = false;
 
     const unsubReq = friendsService.subscribeToMyRequest(roomId, user.id, async (updatedReq) => {
       if (updatedReq?.status === 'accepted') {
+        if (admitted) return;
+        admitted = true;
         unsubReq();
         setWorkflowState('APPROVED');
         setTimeout(async () => {
@@ -102,6 +139,8 @@ export const Friends = () => {
 
     const unsubRoom = friendsService.subscribeToRoom(roomId, async (updatedRoom) => {
       if (updatedRoom && updatedRoom.participants && updatedRoom.participants[user.id]) {
+        if (admitted) return;
+        admitted = true;
         unsubRoom();
         setWorkflowState('APPROVED');
         setTimeout(async () => {
@@ -313,7 +352,8 @@ export const Friends = () => {
     try {
       setWorkflowState('REQUEST_PENDING');
       await friendsService.requestToJoin(guestInvite, user);
-      listenForHostResponse(guestInvite.roomId);
+      requestListenerCleanupRef.current?.();
+      requestListenerCleanupRef.current = listenForHostResponse(guestInvite.roomId);
     } catch (err: any) {
       if (err?.message?.includes('full')) {
         setWorkflowState('ROOM_FULL');
@@ -548,9 +588,9 @@ export const Friends = () => {
           onClick={() => setActiveTab('requests')}
         >
           <UserPlus size={16} /> Incoming Requests
-          {pendingRequests.length > 0 && (
+          {pendingRequests.length + incomingFriendRequests.length > 0 && (
             <span className="friends-badge" style={{ background: 'var(--brand-red)' }}>
-              {pendingRequests.length}
+              {pendingRequests.length + incomingFriendRequests.length}
             </span>
           )}
         </button>
@@ -1089,6 +1129,7 @@ export const Friends = () => {
           </div>
         </div>
       )}
+      {activeTab === 'room' && activeRoom && <RoomChat />}
 
       {/* TAB 2: MY FRIENDS */}
       {activeTab === 'friends' && (
@@ -1101,6 +1142,45 @@ export const Friends = () => {
               <UserPlus size={16} /> Invite New Friend
             </button>
           </div>
+
+          <form onSubmit={handleSendFriendRequest} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
+            <input
+              type="email"
+              required
+              value={friendEmail}
+              onChange={(e) => setFriendEmail(e.target.value)}
+              placeholder="Friend's email address"
+              aria-label="Friend's email address"
+              style={{ flex: '1 1 220px', minWidth: 0, padding: '10px 14px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: '0.92rem' }}
+            />
+            <button type="submit" className="og-btn-primary" disabled={isSendingFriendReq}>
+              <Mail size={16} /> {isSendingFriendReq ? 'Sending...' : 'Send Request'}
+            </button>
+          </form>
+          {friendReqMsg && (
+            <p style={{ margin: 0, fontSize: '0.85rem', color: friendReqMsg.ok ? '#4ade80' : '#ef4444' }}>{friendReqMsg.text}</p>
+          )}
+
+          {outgoingFriendRequests.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <span style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700 }}>
+                Sent Requests (pending)
+              </span>
+              {outgoingFriendRequests.map((r) => (
+                <div key={r.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px', gap: '12px' }}>
+                  <span style={{ fontSize: '0.88rem', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.toEmail}</span>
+                  <button
+                    type="button"
+                    className="og-btn-danger"
+                    style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                    onClick={() => cancelFriendRequest(r.id)}
+                  >
+                    <X size={12} /> Cancel
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {friends.length === 0 ? (
             <div className="friends-empty-state">
@@ -1147,6 +1227,48 @@ export const Friends = () => {
       )}
 
       {/* TAB 3: INCOMING REQUESTS */}
+      {activeTab === 'requests' && incomingFriendRequests.length > 0 && (
+        <div className="friends-card" style={{ marginBottom: '16px' }}>
+          <div className="friends-card-header">
+            <h2 className="friends-card-title">
+              <Mail size={20} color="var(--brand-red)" /> Friend Requests ({incomingFriendRequests.length})
+            </h2>
+          </div>
+          <div className="requests-list">
+            {incomingFriendRequests.map((req) => (
+              <div key={req.id} className="request-card">
+                <div className="request-user-info">
+                  <div className="participant-avatar" style={{ width: '44px', height: '44px' }}>
+                    {req.fromName ? req.fromName.charAt(0).toUpperCase() : 'U'}
+                  </div>
+                  <div>
+                    <p style={{ margin: 0, fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>{req.fromName}</p>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{req.fromEmail}</span>
+                  </div>
+                </div>
+                <div className="request-actions">
+                  <button
+                    type="button"
+                    className="og-btn-primary"
+                    style={{ padding: '8px 16px', fontSize: '0.85rem' }}
+                    onClick={() => respondToFriendRequest(req, true).catch(err => alert(err?.message || 'Failed to accept'))}
+                  >
+                    <Check size={16} /> Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="og-btn-danger"
+                    onClick={() => respondToFriendRequest(req, false).catch(() => {})}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {activeTab === 'requests' && (
         <div className="friends-card">
           <div className="friends-card-header">

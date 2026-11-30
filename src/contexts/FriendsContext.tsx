@@ -2,12 +2,14 @@ import { createContext, useContext, useState, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { usePlayer } from './PlayerContext';
-import { friendsService } from '../services/friends/friendsService';
+import { friendsService, getServerClockOffset, toMillis } from '../services/friends/friendsService';
 import type { User, Song } from '../types';
 import type {
   ListeningRoom,
   RoomInvitation,
   RoomJoinRequest,
+  FriendRequest,
+  RoomMessage,
 } from '../types/friends';
 
 interface FriendsContextType {
@@ -37,6 +39,14 @@ interface FriendsContextType {
   acceptJoinRequest: (req: RoomJoinRequest) => Promise<void>;
   rejectJoinRequest: (req: RoomJoinRequest) => Promise<void>;
   removeFriend: (friendId: string) => Promise<void>;
+  incomingFriendRequests: FriendRequest[];
+  outgoingFriendRequests: FriendRequest[];
+  sendFriendRequest: (email: string) => Promise<FriendRequest>;
+  respondToFriendRequest: (req: FriendRequest, accept: boolean) => Promise<void>;
+  cancelFriendRequest: (requestId: string) => Promise<void>;
+  roomMessages: RoomMessage[];
+  sendRoomMessage: (text: string) => Promise<void>;
+  sendRoomReaction: (emoji: string) => Promise<void>;
 }
 
 const FriendsContext = createContext<FriendsContextType | undefined>(undefined);
@@ -53,6 +63,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const [sentInvitations, setSentInvitations] = useState<RoomInvitation[]>([]);
   const [activeInvitation, setActiveInvitation] = useState<RoomInvitation | null>(null);
   const [joinRequestStatus, setJoinRequestStatus] = useState<'idle' | 'pending' | 'accepted' | 'rejected'>('idle');
+  const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequest[]>([]);
+  const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequest[]>([]);
+  const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([]);
   const [isSynced, setIsSynced] = useState(true);
   const [syncDrift, setSyncDrift] = useState(0);
 
@@ -78,6 +91,18 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     if (savedRoomId) {
       friendsService.getRoom(savedRoomId).then(room => {
         if (room && room.status === 'active') {
+          // Host reopened the app: their player starts silent, so stop telling listeners
+          // the room is "playing" (otherwise everyone races ahead of a host who is not playing).
+          if (room.hostId === user.id && room.playbackState === 'playing') {
+            const elapsed = Math.max(0, (Date.now() - (room.baseTimestamp || Date.now())) / 1000);
+            const duration = room.currentTrack?.duration || room.currentTrack?.originalDuration || 0;
+            const pos = (room.basePosition || 0) + elapsed;
+            friendsService.updatePlaybackState(room.id, user.id, {
+              playbackState: 'paused',
+              basePosition: duration > 0 ? Math.min(pos, duration) : pos,
+              lastCommandId: `host_reconnected_${Date.now()}`,
+            }).catch(() => {});
+          }
           setActiveRoom(room);
         } else {
           localStorage.removeItem(ACTIVE_ROOM_KEY);
@@ -97,16 +122,27 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       } else {
         // If listener was removed by host
         if (user && room.hostId !== user.id && !room.participants[user.id]) {
+          friendsService.forgetMyRequest(room.id, user.id).catch(() => {});
           setActiveRoom(null);
           localStorage.removeItem(ACTIVE_ROOM_KEY);
         } else {
           setActiveRoom(room);
         }
       }
-    });
+    }, user?.id);
 
     return () => unsub();
   }, [activeRoom?.id, user]);
+
+  // 2b. Room chat & reactions (only while the user is a member of the room)
+  const isRoomMember = Boolean(activeRoom && user && activeRoom.participants?.[user.id]);
+  useEffect(() => {
+    if (!activeRoom?.id || !isRoomMember) {
+      setRoomMessages([]);
+      return;
+    }
+    return friendsService.subscribeToRoomMessages(activeRoom.id, activeRoom.createdAt || 0, setRoomMessages);
+  }, [activeRoom?.id, activeRoom?.createdAt, isRoomMember]);
 
   // 3. Subscribe to Friends and Pending Requests for current user
   useEffect(() => {
@@ -114,8 +150,16 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       setFriends([]);
       setPendingRequests([]);
       setSentInvitations([]);
+      setIncomingFriendRequests([]);
+      setOutgoingFriendRequests([]);
       return;
     }
+
+    const unsubFriendReqs = friendsService.subscribeToFriendRequests(
+      user,
+      setIncomingFriendRequests,
+      setOutgoingFriendRequests
+    );
 
     const unsubFriends = friendsService.subscribeToFriends(user.id, (list) => {
       setFriends(list);
@@ -136,6 +180,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       unsubFriends();
       unsubReqs();
+      unsubFriendReqs();
     };
   }, [user]);
 
@@ -165,7 +210,43 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   }, [activeRoom?.id, user, player.playbackVerifiedState]);
 
   // 5. HOST BROADCASTER: Broadcasts playback commands authoritatively
+  // playerRef always holds the latest player state, so broadcasts never send a stale queue/position.
+  const playerRef = useRef(player);
+  useEffect(() => {
+    playerRef.current = player;
+  });
+
   const lastTrackIdRef = useRef<string | null>(null);
+
+  const pushHostState = async (
+    reason: string,
+    overrides: { track?: Song | null; playbackState?: 'playing' | 'paused'; position?: number } = {}
+  ) => {
+    if (!activeRoom || !user) return;
+    const p = playerRef.current;
+    const track = overrides.track !== undefined ? overrides.track : p.currentTrack;
+    const position = overrides.position !== undefined ? overrides.position : await p.getExactTime();
+    const playbackState = overrides.playbackState ?? (p.isPlaying ? 'playing' : 'paused');
+    lastTrackIdRef.current = track?.id || null;
+    try {
+      await friendsService.updatePlaybackState(activeRoom.id, user.id, {
+        currentTrack: track,
+        playbackState,
+        basePosition: position,
+        queue: p.queue,
+        queueIndex: p.queueIndex,
+        shuffleEnabled: p.isShuffle,
+        repeatMode: p.repeatMode,
+        lastCommandId: `${reason}_${Date.now()}`,
+      });
+    } catch (err) {
+      console.warn('Playback broadcast error:', err);
+    }
+  };
+  const pushHostStateRef = useRef(pushHostState);
+  useEffect(() => {
+    pushHostStateRef.current = pushHostState;
+  });
 
   useEffect(() => {
     if (!isHost || !activeRoom || !user) {
@@ -176,19 +257,28 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     // Direct imperative action broadcast hook (fires on PLAY, PAUSE, SEEK, TRACK_CHANGE, QUEUE_CHANGE)
     player.setOnPlaybackBroadcast((cmd) => {
       if (isApplyingRemoteSyncRef.current) return;
-      lastTrackIdRef.current = cmd.track?.id || null;
-      friendsService.updatePlaybackState(activeRoom.id, user.id, {
-        currentTrack: cmd.track,
-        playbackState: cmd.type === 'PAUSE' ? 'paused' : 'playing',
-        basePosition: cmd.position,
-        queue: cmd.queue,
-        queueIndex: cmd.queueIndex,
-        shuffleEnabled: cmd.shuffle,
-        repeatMode: cmd.repeat,
-        lastCommandId: `${cmd.type}_${Date.now()}`
-      }).catch(err => {
-        console.warn('Playback broadcast hook error:', err);
-      });
+      // Let React commit the queue/index state first, then read the latest values via playerRef
+      window.setTimeout(() => {
+        switch (cmd.type) {
+          case 'TRACK_CHANGE':
+            // Listeners pre-load the new song paused at 0:00; the 'anchor_playing' update below
+            // starts them the moment the host's audio actually begins (no head start while host buffers).
+            pushHostStateRef.current('TRACK_CHANGE', { track: cmd.track, playbackState: 'paused', position: 0 });
+            break;
+          case 'PAUSE':
+            // Exact engine time (the polled cmd.position can be ~0.5s stale)
+            pushHostStateRef.current('PAUSE', { track: cmd.track, playbackState: 'paused' });
+            break;
+          case 'PLAY':
+            pushHostStateRef.current('PLAY', { track: cmd.track, playbackState: 'playing' });
+            break;
+          case 'SEEK':
+            pushHostStateRef.current('SEEK', { track: cmd.track, position: cmd.position });
+            break;
+          default:
+            pushHostStateRef.current('QUEUE_CHANGE', { track: cmd.track });
+        }
+      }, 80);
     });
 
     return () => {
@@ -199,155 +289,126 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   // 5b. Detect natural track transition when a song ends and player auto-advances
   useEffect(() => {
     if (!isHost || !activeRoom || !user || !player.currentTrack) return;
-    if (isApplyingRemoteSyncRef.current) return;
-
     if (lastTrackIdRef.current && lastTrackIdRef.current !== player.currentTrack.id) {
-      lastTrackIdRef.current = player.currentTrack.id;
-      friendsService.updatePlaybackState(activeRoom.id, user.id, {
-        currentTrack: player.currentTrack,
-        playbackState: player.isPlaying ? 'playing' : 'paused',
-        basePosition: 0,
-        queue: player.queue,
-        queueIndex: player.queueIndex,
-        shuffleEnabled: player.isShuffle,
-        repeatMode: player.repeatMode,
-        lastCommandId: `natural_next_${Date.now()}`
-      }).catch(() => {});
+      pushHostStateRef.current('natural_next', { track: player.currentTrack, playbackState: 'paused', position: 0 });
     } else if (!lastTrackIdRef.current) {
       lastTrackIdRef.current = player.currentTrack.id;
     }
-  }, [isHost, activeRoom?.id, user, player.currentTrack, player.isPlaying, player.queue, player.queueIndex, player.isShuffle, player.repeatMode]);
+  }, [isHost, activeRoom?.id, user, player.currentTrack]);
 
-  // 5c. Low-frequency anchor (every 25 seconds during active playback to prevent long-term drift)
+  // 5c. Re-anchor the exact position whenever the host actually starts sounding
+  // (after loading/buffering), so listeners don't run ahead of the host.
   useEffect(() => {
-    if (!isHost || !activeRoom || !user || !player.isPlaying || !player.currentTrack) return;
+    if (!isHost || !activeRoom || !user) return;
+    if (player.playbackVerifiedState !== 'PLAYING') return;
+    const t = window.setTimeout(() => pushHostStateRef.current('anchor_playing', { playbackState: 'playing' }), 300);
+    return () => window.clearTimeout(t);
+  }, [isHost, activeRoom?.id, user, player.playbackVerifiedState]);
 
-    const interval = setInterval(() => {
-      if (isApplyingRemoteSyncRef.current) return;
-      friendsService.updatePlaybackState(activeRoom.id, user.id, {
-        currentTrack: player.currentTrack,
-        playbackState: 'playing',
-        basePosition: player.currentTime,
-        queue: player.queue,
-        queueIndex: player.queueIndex,
-        shuffleEnabled: player.isShuffle,
-        repeatMode: player.repeatMode,
-        lastCommandId: `anchor_${Date.now()}`
-      }).catch(() => {});
-    }, 25000);
+  // 5d. Low-frequency anchor every 20 seconds during playback to cancel long-term drift
+  useEffect(() => {
+    if (!isHost || !activeRoom || !user || !player.isPlaying) return;
+    const interval = window.setInterval(() => {
+      pushHostStateRef.current('anchor', { playbackState: 'playing' });
+    }, 20000);
+    return () => window.clearInterval(interval);
+  }, [isHost, activeRoom?.id, user, player.isPlaying]);
 
-    return () => clearInterval(interval);
-  }, [isHost, activeRoom?.id, user, player.isPlaying, player.currentTrack, player.currentTime, player.queue, player.queueIndex, player.isShuffle, player.repeatMode]);
-
-  // 6. LISTENER RECONCILIATION: Follow host playback smoothly without stutter or seek loops
-  const lastSyncedTrackIdRef = useRef<string | null>(null);
+  // 6. LISTENER RECONCILIATION: follow the host's authoritative state
+  const lastAppliedTrackKeyRef = useRef<string | null>(null);
+  const lastAppliedVersionRef = useRef<number>(-1);
   const lastSeekTimestampRef = useRef<number>(0);
+  const activeRoomRef = useRef(activeRoom);
+  useEffect(() => {
+    activeRoomRef.current = activeRoom;
+  }, [activeRoom]);
+
+  const trackKey = (t: Song | null | undefined) => (t ? `${t.id}|${t.youtubeId || ''}` : '');
+
+  /** Where the host is RIGHT NOW, in seconds, corrected for device clock skew */
+  const expectedHostPosition = (room: ListeningRoom): number => {
+    const basePos = room.basePosition || 0;
+    if (room.playbackState !== 'playing') return basePos;
+    const offset = getServerClockOffset();
+    const serverMs = toMillis(room.baseServerTime);
+    const elapsedMs = serverMs !== null && offset !== null
+      ? Date.now() + offset - serverMs
+      : Date.now() - (room.baseTimestamp || Date.now());
+    return Math.max(0, basePos + Math.max(0, elapsedMs) / 1000);
+  };
 
   useEffect(() => {
-    if (!isListener || !activeRoom || !activeRoom.currentTrack) return;
-
-    const remoteTrack: Song = activeRoom.currentTrack;
-    const remotePlayState = activeRoom.playbackState;
-    const basePos = activeRoom.basePosition || 0;
-    const baseTs = activeRoom.baseTimestamp || Date.now();
-
-    const elapsed = remotePlayState === 'playing' ? (Date.now() - baseTs) / 1000 : 0;
-    const expectedPos = Math.max(0, basePos + elapsed);
-
-    // Track identity transition
-    if (player.currentTrack?.id !== remoteTrack.id || lastSyncedTrackIdRef.current !== remoteTrack.id) {
-      lastSyncedTrackIdRef.current = remoteTrack.id;
-      isApplyingRemoteSyncRef.current = true;
-      player.play(remoteTrack);
-
-      setTimeout(() => {
-        if (expectedPos > 0) {
-          player.seek(expectedPos, true);
-        }
-        if (remotePlayState === 'paused') {
-          player.pause();
-        }
-        setTimeout(() => {
-          isApplyingRemoteSyncRef.current = false;
-        }, 400);
-      }, 600);
+    if (!isListener) {
+      lastAppliedTrackKeyRef.current = null;
+      lastAppliedVersionRef.current = -1;
       return;
     }
+    const room = activeRoom;
+    if (!room || !room.currentTrack) return;
+    const version = room.stateVersion || 0;
+    if (version === lastAppliedVersionRef.current) return;
+    lastAppliedVersionRef.current = version;
 
-    // Play/Pause sync
-    if (remotePlayState === 'playing' && !player.isPlaying) {
-      isApplyingRemoteSyncRef.current = true;
-      player.play();
-      setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 250);
-    } else if (remotePlayState === 'paused' && player.isPlaying) {
-      isApplyingRemoteSyncRef.current = true;
-      player.pause();
-      setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 250);
+    const p = playerRef.current;
+    const remoteTrack = room.currentTrack;
+    const shouldPlay = room.playbackState === 'playing';
+    const expected = expectedHostPosition(room);
+    isApplyingRemoteSyncRef.current = true;
+
+    // a) Track changed (or first sync after joining)
+    if (trackKey(remoteTrack) !== lastAppliedTrackKeyRef.current || p.currentTrack?.id !== remoteTrack.id) {
+      lastAppliedTrackKeyRef.current = trackKey(remoteTrack);
+      p.remotePlayTrack(remoteTrack, expected, shouldPlay, room.queue, room.queueIndex);
+      lastSeekTimestampRef.current = Date.now();
+    } else if (!shouldPlay) {
+      // b) Host paused
+      p.remotePause(room.basePosition || 0);
+    } else {
+      // c) Host playing: resume if needed, and honour explicit seeks immediately
+      const isSeekCmd = (room.lastCommandId || '').startsWith('SEEK');
+      if (!p.isPlaying) {
+        // Lead compensates for the engine's start-up latency after resume
+        p.remoteResume(expected + 0.35);
+        lastSeekTimestampRef.current = Date.now();
+      } else if (isSeekCmd) {
+        p.remoteSeek(expected);
+        lastSeekTimestampRef.current = Date.now();
+      }
     }
+    window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
+  }, [isListener, activeRoom?.stateVersion, activeRoom?.currentTrack, activeRoom?.playbackState]);
 
-    // Drift tolerance is 3.5s
-    const drift = Math.abs(player.currentTime - expectedPos);
-    setSyncDrift(Math.round(drift * 10) / 10);
-    setIsSynced(drift <= 3.5);
-
-    const now = Date.now();
-    // Only seek if drift > 3.5s AND at least 10s has passed since last seek (to avoid seek-loops)
-    if (drift > 3.5 && remotePlayState === 'playing' && (now - lastSeekTimestampRef.current > 10000)) {
-      lastSeekTimestampRef.current = now;
-      isApplyingRemoteSyncRef.current = true;
-      player.seek(expectedPos, true);
-      setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
-    }
-  }, [
-    isListener,
-    activeRoom?.stateVersion,
-    activeRoom?.currentTrack,
-    activeRoom?.playbackState,
-    activeRoom?.basePosition,
-    activeRoom?.baseTimestamp,
-  ]);
-
-  // 6b. Periodic drift monitor for listeners (every 4 seconds)
-  const playerCurrentTimeRef = useRef(player.currentTime);
+  // 6b. Continuous drift correction for listeners (every 2 seconds, exact engine time)
   useEffect(() => {
-    playerCurrentTimeRef.current = player.currentTime;
-  }, [player.currentTime]);
-
-  useEffect(() => {
-    if (!isListener || !activeRoom || !activeRoom.currentTrack || activeRoom.playbackState !== 'playing') {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      if (isApplyingRemoteSyncRef.current) return;
-      const basePos = activeRoom.basePosition || 0;
-      const baseTs = activeRoom.baseTimestamp || Date.now();
-      const elapsed = (Date.now() - baseTs) / 1000;
-      const expectedPos = Math.max(0, basePos + elapsed);
-      const currentPos = playerCurrentTimeRef.current;
-      const drift = Math.abs(currentPos - expectedPos);
-
+    if (!isListener) return;
+    const interval = window.setInterval(async () => {
+      const room = activeRoomRef.current;
+      const p = playerRef.current;
+      if (!room || !room.currentTrack || room.playbackState !== 'playing') {
+        setSyncDrift(0);
+        setIsSynced(true);
+        return;
+      }
+      // Not actually producing sound (autoplay blocked / stuck loading) => not in sync
+      if (p.playbackVerifiedState !== 'PLAYING') {
+        setIsSynced(false);
+        if (!p.isPlaying || p.buffering || p.loading) return;
+      }
+      const expected = expectedHostPosition(room);
+      const actual = await p.getExactTime();
+      const drift = Math.abs(actual - expected);
       setSyncDrift(Math.round(drift * 10) / 10);
-      setIsSynced(drift <= 3.5);
+      setIsSynced(drift <= 1.0);
 
       const now = Date.now();
-      if (drift > 3.5 && (now - lastSeekTimestampRef.current > 10000)) {
+      if (drift > 0.7 && now - lastSeekTimestampRef.current > 5000) {
         lastSeekTimestampRef.current = now;
-        isApplyingRemoteSyncRef.current = true;
-        player.seek(expectedPos, true);
-        setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
+        // Small lead compensates for the time the engine needs to resume after a seek
+        p.remoteSeek(expected + 0.25);
       }
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [
-    isListener,
-    activeRoom?.id,
-    activeRoom?.basePosition,
-    activeRoom?.baseTimestamp,
-    activeRoom?.playbackState,
-    player.seek
-  ]);
+    }, 2000);
+    return () => window.clearInterval(interval);
+  }, [isListener]);
 
   // ==========================================
   // CONTEXT ACTIONS
@@ -362,7 +423,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     // Also ensure active invitation is available for sharing
     let inv = activeInvitation;
     if (!inv || inv.expiresAt < Date.now()) {
-      inv = await friendsService.createInvitation(user);
+      inv = await friendsService.createInvitation(user, room.name);
       setActiveInvitation(inv);
     }
     return room;
@@ -389,7 +450,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   const generateNewInvite = async (): Promise<RoomInvitation> => {
     if (!user) throw new Error('You must be signed in.');
-    const inv = await friendsService.createInvitation(user);
+    const inv = await friendsService.createInvitation(user, activeRoom?.name);
     setActiveInvitation(inv);
     const updated = [inv, ...sentInvitations.filter(i => i.id !== inv.id)];
     setSentInvitations(updated);
@@ -533,10 +594,40 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     setPendingRequests(prev => prev.filter(r => r.id !== req.id));
   };
 
+  const sendRoomMessage = async (text: string): Promise<void> => {
+    if (!activeRoom || !user) return;
+    await friendsService.sendRoomMessage(activeRoom.id, user, 'text', text);
+  };
+
+  const sendRoomReaction = async (emoji: string): Promise<void> => {
+    if (!activeRoom || !user) return;
+    await friendsService.sendRoomMessage(activeRoom.id, user, 'reaction', emoji);
+  };
+
   const removeFriend = async (friendId: string): Promise<void> => {
     if (!user) return;
     await friendsService.removeFriend(user.id, friendId);
     setFriends(prev => prev.filter(f => f.id !== friendId));
+  };
+
+  const sendFriendRequest = async (email: string): Promise<FriendRequest> => {
+    if (!user) throw new Error('Please sign in to send friend requests.');
+    const target = email.trim().toLowerCase();
+    if (friends.some(f => (f.email || '').toLowerCase() === target)) {
+      throw new Error('You are already friends with this person.');
+    }
+    return friendsService.sendFriendRequestByEmail(user, target);
+  };
+
+  const respondToFriendRequest = async (req: FriendRequest, accept: boolean): Promise<void> => {
+    if (!user) return;
+    await friendsService.respondToFriendRequest(req, user, accept);
+    setIncomingFriendRequests(prev => prev.filter(r => r.id !== req.id));
+  };
+
+  const cancelFriendRequest = async (requestId: string): Promise<void> => {
+    await friendsService.cancelFriendRequest(requestId);
+    setOutgoingFriendRequests(prev => prev.filter(r => r.id !== requestId));
   };
 
   return (
@@ -567,6 +658,14 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         acceptJoinRequest,
         rejectJoinRequest,
         removeFriend,
+        incomingFriendRequests,
+        outgoingFriendRequests,
+        sendFriendRequest,
+        respondToFriendRequest,
+        cancelFriendRequest,
+        roomMessages,
+        sendRoomMessage,
+        sendRoomReaction,
       }}
     >
       {children}

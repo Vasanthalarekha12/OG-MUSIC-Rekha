@@ -5,11 +5,24 @@ import {
   browserLocalPersistence,
   indexedDBLocalPersistence,
   browserPopupRedirectResolver,
+  connectAuthEmulator,
   type Auth
 } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, connectFirestoreEmulator, Firestore } from 'firebase/firestore';
 
-const firebaseConfig = {
+// Local testing: `npm run emulators` + `npm run dev:emulators` runs the whole app against
+// the Firebase Emulator Suite (fake users, throwaway database) — never touches production.
+const USE_EMULATORS = import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true';
+
+const firebaseConfig = USE_EMULATORS ? {
+  apiKey: 'demo-api-key',
+  authDomain: 'demo-og-music.firebaseapp.com',
+  projectId: 'demo-og-music',
+  storageBucket: 'demo-og-music.appspot.com',
+  messagingSenderId: '0',
+  appId: '1:0:web:0',
+  measurementId: '',
+} : {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCQQ-rkBouLcw-EsR64ftZjt0eK2imaI04",
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "og-music-3b3db.firebaseapp.com",
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "og-music-3b3db",
@@ -39,7 +52,25 @@ try {
       auth = getAuth(app);
     }
 
-    db = getFirestore(app);
+    // ignoreUndefinedProperties: Song objects carry many optional fields (albumId, photoURL, ...).
+    // Without this flag Firestore rejects the WHOLE write when any field is `undefined`,
+    // which silently broke favorites, history, playlists and listening-room sync.
+    try {
+      db = initializeFirestore(app, { ignoreUndefinedProperties: true });
+    } catch {
+      // Already initialized (HMR)
+      db = getFirestore(app);
+    }
+
+    if (USE_EMULATORS && auth && db) {
+      try {
+        connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        console.info('[Firebase] Using local emulators (auth:9099, firestore:8080)');
+      } catch {
+        // Already connected (HMR)
+      }
+    }
   } else {
     console.warn('Firebase configuration missing (VITE_FIREBASE_API_KEY not defined).');
   }

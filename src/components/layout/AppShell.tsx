@@ -1,10 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+
+const PageFallback = () => (
+  <div style={{ display: 'flex', justifyContent: 'center', padding: '64px 0' }}>
+    <div style={{ width: 32, height: 32, border: '3px solid rgba(220,38,38,0.2)', borderTopColor: 'var(--brand-red, #dc2626)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+  </div>
+);
 import { Sidebar } from './Sidebar';
 import { MobileDrawer } from './MobileDrawer';
 import { MobileHeader } from './MobileHeader';
 import { BottomNavigation } from './BottomNavigation';
 import { MiniPlayer } from '../player/MiniPlayer';
 import { TopHeader } from './TopHeader';
+import { JoinRequestToast } from '../friends/JoinRequestToast';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -60,7 +67,7 @@ export const AppShell = ({ children }: AppShellProps) => {
           padding: isMobile ? '16px' : '32px', 
           paddingBottom: isMobile ? 'calc(var(--mobile-nav-height) + var(--miniplayer-height) + 24px)' : 'calc(var(--miniplayer-height) + 32px)' 
         }}>
-          {children}
+          <Suspense fallback={<PageFallback />}>{children}</Suspense>
         </main>
 
         {/* Global Player UI */}
@@ -75,6 +82,9 @@ export const AppShell = ({ children }: AppShellProps) => {
         </div>
         
         {isMobile && <BottomNavigation />}
+
+        {/* Listen-together: host can admit friends from any page */}
+        <JoinRequestToast />
       </div>
     </div>
   );

@@ -5,7 +5,7 @@
       "destination": "https://og-music-3b3db.firebaseapp.com/__/auth/:path*"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,31 +1,35 @@
+import { lazy } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { Home } from './pages/home/Home';
-import { Explore } from './pages/explore/Explore';
-import { Albums } from './pages/albums/Albums';
-import { Artists } from './pages/artists/Artists';
-import { Genres } from './pages/genres/Genres';
-import { Playlists } from './pages/playlists/Playlists';
-import { Favorites } from './pages/favorites/Favorites';
-import { History } from './pages/history/History';
-import { MostPlayed } from './pages/history/MostPlayed';
-import { PlaylistDetails } from './pages/playlists/PlaylistDetails';
-import { Queue } from './pages/queue/Queue';
-import { Search } from './pages/search/Search';
-import { AlbumDetails } from './pages/albums/AlbumDetails';
-import { ArtistDetails } from './pages/artists/ArtistDetails';
-import { GenreDetails } from './pages/genres/GenreDetails';
-import { Settings } from './pages/settings/Settings';
-import { YouTube } from './pages/youtube/YouTube';
 import { Login } from './pages/auth/Login';
 import { Register } from './pages/auth/Register';
 import { ForgotPassword } from './pages/auth/ForgotPassword';
 import { ResetPassword } from './pages/auth/ResetPassword';
-import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { PlaceholderPage } from './components/ui/PlaceholderPage';
 import { AdminLayout } from './components/layout/AdminLayout';
 import { LoaderPreview } from './pages/preview/LoaderPreview';
-import { Friends } from './pages/friends/Friends';
+
+// Route-level code splitting: each page downloads only when first opened,
+// so the first load (Home) is much lighter on mobile data.
+const Explore = lazy(() => import('./pages/explore/Explore').then(m => ({ default: m.Explore })));
+const Albums = lazy(() => import('./pages/albums/Albums').then(m => ({ default: m.Albums })));
+const Artists = lazy(() => import('./pages/artists/Artists').then(m => ({ default: m.Artists })));
+const Genres = lazy(() => import('./pages/genres/Genres').then(m => ({ default: m.Genres })));
+const Playlists = lazy(() => import('./pages/playlists/Playlists').then(m => ({ default: m.Playlists })));
+const Favorites = lazy(() => import('./pages/favorites/Favorites').then(m => ({ default: m.Favorites })));
+const History = lazy(() => import('./pages/history/History').then(m => ({ default: m.History })));
+const MostPlayed = lazy(() => import('./pages/history/MostPlayed').then(m => ({ default: m.MostPlayed })));
+const PlaylistDetails = lazy(() => import('./pages/playlists/PlaylistDetails').then(m => ({ default: m.PlaylistDetails })));
+const Queue = lazy(() => import('./pages/queue/Queue').then(m => ({ default: m.Queue })));
+const Search = lazy(() => import('./pages/search/Search').then(m => ({ default: m.Search })));
+const AlbumDetails = lazy(() => import('./pages/albums/AlbumDetails').then(m => ({ default: m.AlbumDetails })));
+const ArtistDetails = lazy(() => import('./pages/artists/ArtistDetails').then(m => ({ default: m.ArtistDetails })));
+const GenreDetails = lazy(() => import('./pages/genres/GenreDetails').then(m => ({ default: m.GenreDetails })));
+const Settings = lazy(() => import('./pages/settings/Settings').then(m => ({ default: m.Settings })));
+const YouTube = lazy(() => import('./pages/youtube/YouTube').then(m => ({ default: m.YouTube })));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
+const Friends = lazy(() => import('./pages/friends/Friends').then(m => ({ default: m.Friends })));
 
 export const router = createBrowserRouter([
   { path: '/loader-preview', element: <LoaderPreview /> },

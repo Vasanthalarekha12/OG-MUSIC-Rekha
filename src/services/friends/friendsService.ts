@@ -8,7 +8,14 @@ import {
   deleteDoc,
   query,
   where,
-  onSnapshot
+  onSnapshot,
+  serverTimestamp,
+  deleteField,
+  arrayUnion,
+  arrayRemove,
+  increment,
+  orderBy,
+  limit,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { User, Song, QueueItem } from '../../types';
@@ -17,13 +24,73 @@ import type {
   RoomInvitation,
   RoomJoinRequest,
   Friendship,
-  RoomParticipant
+  FriendRequest,
+  RoomParticipant,
+  RoomMessage
 } from '../../types/friends';
 import {
   publishRelayMessage,
   pollRelayMessages,
   subscribeRelayTopic
 } from './cloudRelay';
+
+// ------------------------------------------------------------------
+// Transport policy
+// Firestore is the single source of truth whenever it is configured.
+// The public ntfy.sh relay is ONLY used as an offline/unconfigured fallback:
+//  - it is public (anyone who guesses a topic can read emails / room data)
+//  - it rejects payloads > 4KB (a room with a queue is bigger than that)
+//  - replaying old relay messages caused stale room states to overwrite fresh ones
+// ------------------------------------------------------------------
+const relayPublish = (topic: string, data: unknown): Promise<boolean> =>
+  db ? Promise.resolve(false) : publishRelayMessage(topic, data);
+const relaySubscribe = <T,>(topic: string, cb: (data: T) => void): (() => void) =>
+  db ? () => {} : subscribeRelayTopic<T>(topic, cb);
+const relayPoll = <T,>(topic: string): Promise<T[]> =>
+  db ? Promise.resolve([]) : pollRelayMessages<T>(topic);
+
+// ------------------------------------------------------------------
+// Server clock offset (serverTime - localTime), estimated from heartbeat round-trips.
+// Phones' clocks are often several seconds off; without this, listeners in another city
+// would compute the host's position wrongly.
+// ------------------------------------------------------------------
+const offsetSamples: number[] = [];
+let pendingProbe: { t0: number; t1?: number; serverMs?: number } | null = null;
+
+function finalizeProbe() {
+  if (!pendingProbe || pendingProbe.t1 === undefined || pendingProbe.serverMs === undefined) return;
+  const { t0, t1, serverMs } = pendingProbe;
+  pendingProbe = null;
+  if (t1 - t0 > 5000) return; // too slow to be accurate
+  offsetSamples.push(serverMs - (t0 + t1) / 2);
+  if (offsetSamples.length > 7) offsetSamples.shift();
+}
+
+export function getServerClockOffset(): number | null {
+  if (offsetSamples.length === 0) return null;
+  const sorted = [...offsetSamples].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+/** Converts a Firestore Timestamp / number / null into epoch ms */
+export function toMillis(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number') return value;
+  const v = value as { toMillis?: () => number };
+  return typeof v.toMillis === 'function' ? v.toMillis() : null;
+}
+
+/** Strip undefined (Firestore rejects them) and heavy fields from songs stored in rooms */
+function slimSong(song: Song | null | undefined): Song | null {
+  if (!song) return null;
+  const { lyrics: _lyrics, ...rest } = song;
+  void _lyrics;
+  return JSON.parse(JSON.stringify(rest));
+}
+
+function slimQueue(queue: QueueItem[] | undefined): QueueItem[] {
+  return (queue || []).slice(0, 50).map(q => ({ id: q.id, song: slimSong(q.song) as Song }));
+}
 
 // Local storage keys for testing / offline fallback
 const LS_ROOMS = 'og_music_ls_rooms';
@@ -59,14 +126,15 @@ export class FriendsService {
   // INVITATIONS
   // ==========================================
 
-  async createInvitation(host: User, roomTitle: string = 'OG Shared Session'): Promise<RoomInvitation> {
+  async createInvitation(host: User, roomTitleArg?: string): Promise<RoomInvitation> {
     const inviteToken = 'og-inv-' + Math.random().toString(36).substring(2, 9) + '-' + Date.now().toString(36);
     const roomId = 'room_' + host.id;
     const now = Date.now();
     const expiresAt = now + 7 * 24 * 60 * 60 * 1000; // 7 days
 
-    // Ensure the listening room exists before generating invitation
-    await this.createOrGetRoom(host, roomTitle);
+    // Ensure the listening room exists before generating invitation; the invite shows the real room name
+    const room = await this.createOrGetRoom(host, roomTitleArg);
+    const roomTitle = roomTitleArg || room.name;
 
     const invitation: RoomInvitation = {
       id: inviteToken,
@@ -90,7 +158,7 @@ export class FriendsService {
     }
 
     // 2. Global Cloud Relay: Broadcast so recipients on any network can resolve it immediately
-    publishRelayMessage(`og_inv_${inviteToken}`, invitation).catch(() => {});
+    relayPublish(`og_inv_${inviteToken}`, invitation).catch(() => {});
 
     // 3. Local storage mirror
     const all = readLocal<RoomInvitation>(LS_INVITES);
@@ -147,7 +215,7 @@ export class FriendsService {
 
     // 3. Check Global Cloud Relay
     try {
-      const relayMessages = await pollRelayMessages<RoomInvitation>(`og_inv_${inviteToken}`);
+      const relayMessages = await relayPoll<RoomInvitation>(`og_inv_${inviteToken}`);
       if (relayMessages.length > 0) {
         const inv = relayMessages[relayMessages.length - 1];
         if (inv.expiresAt < Date.now()) {
@@ -184,7 +252,7 @@ export class FriendsService {
       }
     }
 
-    publishRelayMessage(`og_inv_${inviteToken}`, { status: 'revoked', id: inviteToken }).catch(() => {});
+    relayPublish(`og_inv_${inviteToken}`, { status: 'revoked', id: inviteToken }).catch(() => {});
 
     const all = readLocal<RoomInvitation>(LS_INVITES);
     if (all[inviteToken] && all[inviteToken].hostId === hostId) {
@@ -257,7 +325,7 @@ export class FriendsService {
     }
 
     // 2. Global Cloud Relay: Deliver directly to host's device in real-time
-    publishRelayMessage(`og_reqs_${invite.hostId}`, request).catch(() => {});
+    relayPublish(`og_reqs_${invite.hostId}`, request).catch(() => {});
 
     // 3. Local storage mirror
     const all = readLocal<RoomJoinRequest>(LS_REQUESTS);
@@ -300,7 +368,7 @@ export class FriendsService {
     }
 
     // 3. Global Cloud Relay: Notify recipient device instantly
-    publishRelayMessage(`og_appr_${request.roomId}_${request.userId}`, {
+    relayPublish(`og_appr_${request.roomId}_${request.userId}`, {
       status: newStatus,
       requestId: request.id,
       roomId: request.roomId,
@@ -343,7 +411,16 @@ export class FriendsService {
         updatedAt: now,
       };
 
-      await this.saveRoom(updatedRoom);
+      if (db) {
+        // Field-level update: never clobbers playback state written concurrently by the host
+        await updateDoc(doc(db, 'listeningRooms', room.id), {
+          [`participants.${request.userId}`]: JSON.parse(JSON.stringify(participant)),
+          memberUids: arrayUnion(request.userId),
+          updatedAt: now,
+        });
+      } else {
+        await this.saveRoom(updatedRoom);
+      }
 
       // 5. Establish permanent Friendship
       await this.createFriendship(host, {
@@ -396,7 +473,7 @@ export class FriendsService {
     }
 
     // Subscribe to Global Cloud Relay for instant multi-network delivery
-    const unsubRelay = subscribeRelayTopic<RoomJoinRequest>(`og_reqs_${hostId}`, (req) => {
+    const unsubRelay = relaySubscribe<RoomJoinRequest>(`og_reqs_${hostId}`, (req) => {
       if (req && req.id && req.hostId === hostId) {
         activeRequestsMap.set(req.id, req);
         const all = readLocal<RoomJoinRequest>(LS_REQUESTS);
@@ -426,8 +503,32 @@ export class FriendsService {
     };
   }
 
+  /** Forget a join request after leaving / being removed, so the next invite starts a fresh request */
+  async forgetMyRequest(roomId: string, userId: string): Promise<void> {
+    const requestId = `${roomId}_${userId}`;
+    const all = readLocal<RoomJoinRequest>(LS_REQUESTS);
+    if (all[requestId]) {
+      delete all[requestId];
+      writeLocal(LS_REQUESTS, all);
+    }
+    if (db) {
+      try {
+        await deleteDoc(doc(db, 'roomJoinRequests', requestId));
+      } catch {}
+    }
+  }
+
   async getMyRequest(roomId: string, userId: string): Promise<RoomJoinRequest | null> {
     const requestId = `${roomId}_${userId}`;
+    // Firestore is authoritative when configured (local copies can be stale after leaving a room)
+    if (db) {
+      try {
+        const snap = await getDoc(doc(db, 'roomJoinRequests', requestId));
+        return snap.exists() ? (snap.data() as RoomJoinRequest) : null;
+      } catch (err) {
+        console.warn('Firestore getMyRequest error:', err);
+      }
+    }
     // 1. Check local store
     const local = readLocal<RoomJoinRequest>(LS_REQUESTS);
     if (local[requestId]) {
@@ -459,9 +560,9 @@ export class FriendsService {
     const requestId = `${roomId}_${userId}`;
     let isFinished = false;
 
-    // Check local store first
+    // Local store seed only in offline mode (Firestore delivers the authoritative state immediately)
     const local = readLocal<RoomJoinRequest>(LS_REQUESTS);
-    if (local[requestId]) {
+    if (!db && local[requestId]) {
       callback(local[requestId]);
     }
 
@@ -478,7 +579,7 @@ export class FriendsService {
     }
 
     // Subscribe to Cloud Relay for approval broadcast
-    const unsubRelay = subscribeRelayTopic<{ status: 'accepted' | 'rejected'; roomId: string }>(
+    const unsubRelay = relaySubscribe<{ status: 'accepted' | 'rejected'; roomId: string }>(
       `og_appr_${roomId}_${userId}`,
       (payload) => {
         if (isFinished) return;
@@ -504,7 +605,7 @@ export class FriendsService {
     );
 
     const update = () => {
-      if (isFinished) return;
+      if (isFinished || db) return; // Firestore mode: ignore possibly-stale local mirror
       const all = readLocal<RoomJoinRequest>(LS_REQUESTS);
       if (all[requestId]) callback(all[requestId]);
     };
@@ -536,13 +637,13 @@ export class FriendsService {
         id: userA.id,
         displayName: userA.displayName || userA.email.split('@')[0],
         email: userA.email,
-        photoURL: userA.photoURL,
+        ...(userA.photoURL ? { photoURL: userA.photoURL } : {}),
       },
       userB: {
         id: userB.id,
         displayName: userB.displayName || userB.email.split('@')[0],
         email: userB.email,
-        photoURL: userB.photoURL,
+        ...(userB.photoURL ? { photoURL: userB.photoURL } : {}),
       },
       status: 'accepted',
       createdAt: now,
@@ -633,6 +734,93 @@ export class FriendsService {
   }
 
   // ==========================================
+  // EMAIL FRIEND REQUESTS
+  // ==========================================
+
+  /**
+   * Sends a friend request addressed to an email. Keyed by email so the
+   * recipient sees it as soon as they sign in, even if they have no account yet.
+   */
+  async sendFriendRequestByEmail(from: User, rawEmail: string): Promise<FriendRequest> {
+    const toEmail = rawEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (toEmail === (from.email || '').toLowerCase()) {
+      throw new Error('You cannot send a friend request to yourself.');
+    }
+    if (!db) {
+      throw new Error('Friend requests need a cloud connection. Please try again online.');
+    }
+
+    const requestId = `${from.id}_${toEmail}`;
+    const now = Date.now();
+    const req: FriendRequest = {
+      id: requestId,
+      fromId: from.id,
+      fromName: from.displayName || from.email.split('@')[0],
+      fromEmail: from.email,
+      ...(from.photoURL ? { fromPhotoURL: from.photoURL } : {}),
+      toEmail,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc(doc(db, 'friendRequests', requestId), req);
+    return req;
+  }
+
+  async respondToFriendRequest(req: FriendRequest, me: User, accept: boolean): Promise<void> {
+    if (!db) throw new Error('Cloud connection unavailable.');
+    if ((me.email || '').toLowerCase() !== req.toEmail) {
+      throw new Error('This friend request is not addressed to you.');
+    }
+
+    if (accept) {
+      await this.createFriendship(
+        { id: req.fromId, displayName: req.fromName, email: req.fromEmail, photoURL: req.fromPhotoURL },
+        me
+      );
+    }
+    await updateDoc(doc(db, 'friendRequests', req.id), {
+      status: accept ? 'accepted' : 'declined',
+      updatedAt: Date.now(),
+    });
+  }
+
+  async cancelFriendRequest(requestId: string): Promise<void> {
+    if (!db) return;
+    await deleteDoc(doc(db, 'friendRequests', requestId));
+  }
+
+  subscribeToFriendRequests(
+    me: User,
+    onIncoming: (reqs: FriendRequest[]) => void,
+    onOutgoing: (reqs: FriendRequest[]) => void
+  ): () => void {
+    if (!db || !me.email) {
+      onIncoming([]);
+      onOutgoing([]);
+      return () => {};
+    }
+    const unsubIn = onSnapshot(
+      query(collection(db, 'friendRequests'), where('toEmail', '==', me.email.toLowerCase())),
+      (snap) => onIncoming(snap.docs.map(d => d.data() as FriendRequest).filter(r => r.status === 'pending')),
+      (err) => console.warn('Incoming friend requests listener error:', err)
+    );
+    const unsubOut = onSnapshot(
+      query(collection(db, 'friendRequests'), where('fromId', '==', me.id)),
+      (snap) => onOutgoing(snap.docs.map(d => d.data() as FriendRequest).filter(r => r.status === 'pending')),
+      (err) => console.warn('Outgoing friend requests listener error:', err)
+    );
+    return () => {
+      unsubIn();
+      unsubOut();
+    };
+  }
+
+  // ==========================================
   // LISTENING ROOMS (REAL-TIME PLAYBACK SYNC)
   // ==========================================
 
@@ -642,17 +830,17 @@ export class FriendsService {
     if (db) {
       try {
         const snap = await getDoc(doc(db, 'listeningRooms', roomId));
-        if (snap.exists()) {
-          return snap.data() as ListeningRoom;
-        }
-      } catch {}
+        return snap.exists() ? (snap.data() as ListeningRoom) : null;
+      } catch (err) {
+        console.warn('Firestore getRoom error, using local fallback:', err);
+      }
     }
 
-    // Check Cloud Relay poll
+    // Offline / unconfigured fallback only
     try {
-      const recent = await pollRelayMessages<ListeningRoom>(`og_room_${roomId}`);
+      const recent = await relayPoll<ListeningRoom>(`og_room_${roomId}`);
       if (recent.length > 0) {
-        return recent[recent.length - 1];
+        return recent.reduce((a, b) => ((b.stateVersion || 0) >= (a.stateVersion || 0) ? b : a));
       }
     } catch {}
 
@@ -661,19 +849,21 @@ export class FriendsService {
   }
 
   async saveRoom(room: ListeningRoom): Promise<void> {
+    const clean: ListeningRoom = JSON.parse(JSON.stringify({
+      ...room,
+      currentTrack: slimSong(room.currentTrack),
+      queue: slimQueue(room.queue),
+    }));
+
     if (db) {
-      try {
-        await setDoc(doc(db, 'listeningRooms', room.id), room, { merge: true });
-      } catch (err) {
-        console.warn('Firestore save room error:', err);
-      }
+      // Full overwrite (no merge) so removed participants really disappear
+      await setDoc(doc(db, 'listeningRooms', room.id), clean);
+    } else {
+      relayPublish(`og_room_${room.id}`, clean).catch(() => {});
     }
 
-    // Broadcast room update globally to participants across all devices
-    publishRelayMessage(`og_room_${room.id}`, room).catch(() => {});
-
     const all = readLocal<ListeningRoom>(LS_ROOMS);
-    all[room.id] = room;
+    all[room.id] = clean;
     writeLocal(LS_ROOMS, all);
   }
 
@@ -693,7 +883,7 @@ export class FriendsService {
       id: host.id,
       displayName: host.displayName || host.email.split('@')[0],
       email: host.email,
-      photoURL: host.photoURL,
+      ...(host.photoURL ? { photoURL: host.photoURL } : {}),
       role: 'host',
       joinedAt: now,
       lastHeartbeat: now,
@@ -704,7 +894,7 @@ export class FriendsService {
       name: roomName,
       hostId: host.id,
       hostName: host.displayName || host.email.split('@')[0],
-      hostPhotoURL: host.photoURL,
+      ...(host.photoURL ? { hostPhotoURL: host.photoURL } : {}),
       status: 'active',
       currentTrack: null,
       playbackState: 'paused',
@@ -742,15 +932,46 @@ export class FriendsService {
       lastCommandId?: string;
     }
   ): Promise<void> {
+    const now = Date.now();
+
+    if (db) {
+      // Single field-level write: no read-before-write round trip (lower latency),
+      // never touches the participants map, and stamps the authoritative server time.
+      const patch: Record<string, unknown> = {
+        baseTimestamp: now,
+        baseServerTime: serverTimestamp(),
+        stateVersion: increment(1),
+        lastCommandId: update.lastCommandId || `cmd_${now}`,
+        updatedAt: now,
+      };
+      if (update.currentTrack !== undefined) {
+        const t = slimSong(update.currentTrack);
+        patch.currentTrack = t;
+        patch.trackId = t?.id ?? null;
+        patch.providerId = t?.sourceType ?? null;
+        patch.trackTitle = t?.title ?? null;
+        patch.artistName = t?.artistName ?? null;
+        patch.albumId = t?.albumId ?? null;
+      }
+      if (update.playbackState !== undefined) patch.playbackState = update.playbackState;
+      if (update.basePosition !== undefined) patch.basePosition = Math.max(0, update.basePosition);
+      if (update.queue !== undefined) patch.queue = slimQueue(update.queue);
+      if (update.queueIndex !== undefined) patch.queueIndex = update.queueIndex;
+      if (update.shuffleEnabled !== undefined) patch.shuffleEnabled = update.shuffleEnabled;
+      if (update.repeatMode !== undefined) patch.repeatMode = update.repeatMode;
+
+      await updateDoc(doc(db, 'listeningRooms', roomId), patch);
+      return;
+    }
+
+    // ---- Offline fallback (local / relay) ----
     const room = await this.getRoom(roomId);
     if (!room || room.status !== 'active') return;
     if (room.hostId !== hostId) {
       throw new Error('Unauthorized: Only the host may broadcast playback updates.');
     }
-
-    const now = Date.now();
     const currentTrack = update.currentTrack !== undefined ? update.currentTrack : room.currentTrack;
-    const updatedRoom: ListeningRoom = {
+    await this.saveRoom({
       ...room,
       currentTrack,
       trackId: currentTrack?.id,
@@ -758,19 +979,17 @@ export class FriendsService {
       trackTitle: currentTrack?.title,
       artistName: currentTrack?.artistName,
       albumId: currentTrack?.albumId,
-      playbackState: update.playbackState !== undefined ? update.playbackState : room.playbackState,
-      basePosition: update.basePosition !== undefined ? update.basePosition : room.basePosition,
+      playbackState: update.playbackState ?? room.playbackState,
+      basePosition: update.basePosition ?? room.basePosition,
       baseTimestamp: now,
       stateVersion: (room.stateVersion || 0) + 1,
-      queue: update.queue !== undefined ? update.queue : room.queue,
-      queueIndex: update.queueIndex !== undefined ? update.queueIndex : room.queueIndex,
-      shuffleEnabled: update.shuffleEnabled !== undefined ? update.shuffleEnabled : room.shuffleEnabled,
-      repeatMode: update.repeatMode !== undefined ? update.repeatMode : room.repeatMode,
+      queue: update.queue ?? room.queue,
+      queueIndex: update.queueIndex ?? room.queueIndex,
+      shuffleEnabled: update.shuffleEnabled ?? room.shuffleEnabled,
+      repeatMode: update.repeatMode ?? room.repeatMode,
       lastCommandId: update.lastCommandId || `cmd_${now}`,
       updatedAt: now,
-    };
-
-    await this.saveRoom(updatedRoom);
+    });
   }
 
   async sendHeartbeat(
@@ -780,23 +999,29 @@ export class FriendsService {
   ): Promise<void> {
     const now = Date.now();
 
-    // 1. Field-level Firestore update: NEVER overwrite the root room document!
     if (db) {
       try {
         const roomRef = doc(db, 'listeningRooms', roomId);
+        const probe: { t0: number; t1?: number; serverMs?: number } = { t0: now };
+        pendingProbe = probe;
         await updateDoc(roomRef, {
           [`participants.${user.id}.lastHeartbeat`]: now,
+          [`participants.${user.id}.serverHeartbeat`]: serverTimestamp(),
           [`participants.${user.id}.playbackState`]: playbackState,
           [`participants.${user.id}.displayName`]: user.displayName || user.email.split('@')[0],
           [`participants.${user.id}.photoURL`]: user.photoURL || null,
         });
+        if (pendingProbe === probe) {
+          probe.t1 = Date.now();
+          finalizeProbe();
+        }
       } catch {
-        // Fall through to local/relay update
+        // Participant may have been removed — ignore
       }
+      return;
     }
 
-    // 2. Broadcast lightweight heartbeat event via Cloud Relay (does not overwrite room document)
-    publishRelayMessage(`og_hb_${roomId}`, {
+    relayPublish(`og_hb_${roomId}`, {
       userId: user.id,
       lastHeartbeat: now,
       playbackState,
@@ -804,7 +1029,6 @@ export class FriendsService {
       photoURL: user.photoURL || null,
     }).catch(() => {});
 
-    // 3. Local store mirror
     const all = readLocal<ListeningRoom>(LS_ROOMS);
     if (all[roomId] && all[roomId].participants && all[roomId].participants[user.id]) {
       all[roomId].participants[user.id].lastHeartbeat = now;
@@ -814,14 +1038,29 @@ export class FriendsService {
   }
 
   async leaveRoom(roomId: string, userId: string): Promise<void> {
+    if (db) {
+      const snap = await getDoc(doc(db, 'listeningRooms', roomId)).catch(() => null);
+      const room = snap && snap.exists() ? (snap.data() as ListeningRoom) : null;
+      if (!room) return;
+      if (room.hostId === userId) {
+        await this.endRoom(roomId, userId);
+        return;
+      }
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        [`participants.${userId}`]: deleteField(),
+        memberUids: arrayRemove(userId),
+        updatedAt: Date.now(),
+      });
+      await this.forgetMyRequest(roomId, userId);
+      return;
+    }
+
     const room = await this.getRoom(roomId);
     if (!room) return;
-
     if (room.hostId === userId) {
       await this.endRoom(roomId, userId);
       return;
     }
-
     const updatedParticipants = { ...room.participants };
     delete updatedParticipants[userId];
     await this.saveRoom({
@@ -833,9 +1072,22 @@ export class FriendsService {
   }
 
   async removeParticipant(roomId: string, hostId: string, participantId: string): Promise<void> {
+    if (participantId === hostId) return;
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        [`participants.${participantId}`]: deleteField(),
+        memberUids: arrayRemove(participantId),
+        updatedAt: Date.now(),
+      });
+      // Remove the old approval so a kicked user must request again
+      try {
+        await deleteDoc(doc(db, 'roomJoinRequests', `${roomId}_${participantId}`));
+      } catch {}
+      return;
+    }
+
     const room = await this.getRoom(roomId);
     if (!room || room.hostId !== hostId) return;
-
     const updatedParticipants = { ...room.participants };
     delete updatedParticipants[participantId];
     await this.saveRoom({
@@ -847,9 +1099,22 @@ export class FriendsService {
   }
 
   async endRoom(roomId: string, hostId: string): Promise<void> {
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        status: 'ended',
+        playbackState: 'paused',
+        updatedAt: Date.now(),
+      });
+      // Clean up the join requests for this room so the next session starts fresh
+      try {
+        const reqs = await getDocs(query(collection(db, 'roomJoinRequests'), where('hostId', '==', hostId)));
+        await Promise.all(reqs.docs.filter(d => (d.data() as RoomJoinRequest).roomId === roomId).map(d => deleteDoc(d.ref)));
+      } catch {}
+      return;
+    }
+
     const room = await this.getRoom(roomId);
     if (!room || room.hostId !== hostId) return;
-
     await this.saveRoom({
       ...room,
       status: 'ended',
@@ -858,64 +1123,102 @@ export class FriendsService {
     });
   }
 
+  // ==========================================
+  // ROOM CHAT & REACTIONS
+  // ==========================================
+
+  async sendRoomMessage(roomId: string, user: User, type: 'text' | 'reaction', rawText: string): Promise<void> {
+    const text = rawText.trim().slice(0, 500);
+    if (!text) return;
+    if (!db) throw new Error('Room chat needs a cloud connection.');
+    const ref = doc(collection(db, 'listeningRooms', roomId, 'messages'));
+    const msg: RoomMessage = {
+      id: ref.id,
+      roomId,
+      userId: user.id,
+      displayName: user.displayName || user.email.split('@')[0],
+      ...(user.photoURL ? { photoURL: user.photoURL } : {}),
+      type,
+      text,
+      createdAt: Date.now(),
+    };
+    await setDoc(ref, msg);
+  }
+
+  subscribeToRoomMessages(
+    roomId: string,
+    sinceMs: number,
+    callback: (messages: RoomMessage[]) => void
+  ): () => void {
+    if (!db) {
+      callback([]);
+      return () => {};
+    }
+    const q = query(
+      collection(db, 'listeningRooms', roomId, 'messages'),
+      where('createdAt', '>=', sinceMs || 0),
+      orderBy('createdAt', 'desc'),
+      limit(80)
+    );
+    return onSnapshot(q, (snap) => {
+      callback(snap.docs.map(d => d.data() as RoomMessage).reverse());
+    }, (err) => console.warn('Room chat listener error:', err));
+  }
+
   subscribeToRoom(
     roomId: string,
-    callback: (room: ListeningRoom | null) => void
+    callback: (room: ListeningRoom | null) => void,
+    currentUserId?: string
   ): () => void {
-    let unsubFirestore = () => {};
     if (db) {
-      try {
-        unsubFirestore = onSnapshot(doc(db, 'listeningRooms', roomId), (snap) => {
-          if (snap.exists()) {
-            const data = snap.data() as ListeningRoom;
-            const all = readLocal<ListeningRoom>(LS_ROOMS);
-            all[roomId] = data;
-            writeLocal(LS_ROOMS, all);
-            callback(data);
-          } else {
-            callback(null);
+      let lastServerHeartbeat = 0;
+      return onSnapshot(doc(db, 'listeningRooms', roomId), (snap) => {
+        if (!snap.exists()) {
+          callback(null);
+          return;
+        }
+        const data = snap.data() as ListeningRoom;
+
+        // Clock-offset probe: our own heartbeat's server timestamp came back
+        if (currentUserId && !snap.metadata.hasPendingWrites) {
+          const mine = data.participants?.[currentUserId] as (RoomParticipant & { serverHeartbeat?: unknown }) | undefined;
+          const serverMs = toMillis(mine?.serverHeartbeat);
+          if (serverMs && serverMs !== lastServerHeartbeat) {
+            lastServerHeartbeat = serverMs;
+            if (pendingProbe) {
+              pendingProbe.serverMs = serverMs;
+              if (pendingProbe.t1 === undefined) pendingProbe.t1 = Date.now();
+              finalizeProbe();
+            }
           }
-        }, () => {});
-      } catch {}
+        }
+        callback(data);
+      }, (err) => {
+        console.warn('Room listener error:', err);
+      });
     }
 
-    // Subscribe to Cloud Relay for sub-second cross-network room updates
-    const unsubRelay = subscribeRelayTopic<ListeningRoom>(`og_room_${roomId}`, (updatedRoom) => {
+    // ---------------- Offline / unconfigured fallback ----------------
+    let latestVersion = -1;
+    const emitIfNewer = (room: ListeningRoom) => {
+      const v = room.stateVersion || 0;
+      if (v < latestVersion) return;
+      latestVersion = v;
+      callback(room);
+    };
+
+    const unsubRelay = relaySubscribe<ListeningRoom>(`og_room_${roomId}`, (updatedRoom) => {
       if (updatedRoom && updatedRoom.id === roomId) {
         const all = readLocal<ListeningRoom>(LS_ROOMS);
         all[roomId] = updatedRoom;
         writeLocal(LS_ROOMS, all);
-        callback(updatedRoom);
-      }
-    });
-
-    // Subscribe to lightweight participant heartbeat updates
-    const unsubHeartbeat = subscribeRelayTopic<{
-      userId: string;
-      lastHeartbeat: number;
-      playbackState: 'idle' | 'buffering' | 'playing' | 'paused' | 'failed';
-      displayName?: string;
-      photoURL?: string;
-    }>(`og_hb_${roomId}`, (hb) => {
-      if (hb && hb.userId) {
-        const all = readLocal<ListeningRoom>(LS_ROOMS);
-        const room = all[roomId];
-        if (room && room.participants && room.participants[hb.userId]) {
-          room.participants[hb.userId].lastHeartbeat = hb.lastHeartbeat;
-          room.participants[hb.userId].playbackState = hb.playbackState;
-          if (hb.displayName) room.participants[hb.userId].displayName = hb.displayName;
-          if (hb.photoURL) room.participants[hb.userId].photoURL = hb.photoURL;
-          writeLocal(LS_ROOMS, all);
-          callback({ ...room });
-        }
+        emitIfNewer(updatedRoom);
       }
     });
 
     const update = () => {
       const all = readLocal<ListeningRoom>(LS_ROOMS);
-      if (all[roomId]) {
-        callback(all[roomId]);
-      }
+      if (all[roomId]) emitIfNewer(all[roomId]);
     };
 
     update();
@@ -928,9 +1231,7 @@ export class FriendsService {
     window.addEventListener('storage', update);
 
     return () => {
-      unsubFirestore();
       unsubRelay();
-      unsubHeartbeat();
       if (channel) channel.removeEventListener('message', handler);
       window.removeEventListener('storage', update);
     };

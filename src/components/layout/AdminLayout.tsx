@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { AdminSidebar } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
 
@@ -12,7 +13,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
         <AdminHeader />
         <main style={{ padding: '32px', flex: 1 }}>
-          {children}
+          <Suspense fallback={null}>{children}</Suspense>
         </main>
       </div>
     </div>
