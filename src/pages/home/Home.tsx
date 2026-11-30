@@ -106,7 +106,7 @@ export const Home = () => {
         </section>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '48px', marginBottom: '48px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '48px', marginBottom: '48px' }}>
         <section>
           <SectionHeader 
             title={recommendationHeadline} 

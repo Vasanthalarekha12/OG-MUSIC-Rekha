@@ -10,6 +10,7 @@ import { useSettings } from './SettingsContext';
 import { audioEngine } from '../audio/AudioEngine';
 import { musicDiscoveryService } from '../services/musicDiscoveryService';
 import { fullTrackResolver } from '../services/audio/fullTrackResolver';
+import { prefetchLyrics } from '../services/lyrics/lyricsService';
 import { showToast } from '../components/ui/Toast';
 
 export interface PlaybackBroadcastEvent {
@@ -375,6 +376,14 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     audioEngine.setAudioEnhancement(loudnessEnabled);
   }, []);
 
+  // Get the next song's lyrics ready while this one plays
+  const upNextSong = queue[queueIndex + 1]?.song;
+  useEffect(() => {
+    if (!upNextSong) return;
+    const t = window.setTimeout(() => prefetchLyrics(upNextSong), 3000);
+    return () => window.clearTimeout(t);
+  }, [upNextSong?.id]);
+
   // Polling for YouTube time updates (since iframe API doesn't have timeupdate event)
   useEffect(() => {
     let interval: number;
@@ -499,6 +508,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const loadAndPlayTrack = useCallback(async (song: Song, startAt: number = 0, autoPlay: boolean = true) => {
     const requestId = ++loadRequestIdRef.current;
     pendingAutoPlayRef.current = autoPlay;
+    // Lyrics are looked up at the same time as the song, so both are ready together
+    prefetchLyrics(song);
     setCurrentTrack(song);
     setError(null);
     setLoading(true);

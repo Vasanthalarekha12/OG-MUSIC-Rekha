@@ -42,6 +42,7 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
 
   return (
     <div 
+      className="track-row"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -69,7 +70,7 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
       }}
       onDoubleClick={onPlayOverride ? onPlayOverride : () => play(song)}
     >
-      <div style={{ 
+      <div className="track-row__index" style={{ 
         width: '28px', 
         flexShrink: 0,
         textAlign: 'center', 
@@ -137,7 +138,7 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
         onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}>
            <Heart size={20} fill={currentIsFavorite ? 'currentColor' : 'none'} />
         </button>
-        <div style={{ width: '40px', textAlign: 'right', fontSize: 'var(--text-sm)', fontWeight: 500, fontFamily: 'monospace' }}>
+        <div className="track-row__duration" style={{ width: '40px', textAlign: 'right', fontSize: 'var(--text-sm)', fontWeight: 500, fontFamily: 'monospace' }}>
           {song.duration ? `${Math.floor(song.duration / 60)}:${(song.duration % 60).toString().padStart(2, '0')}` : '--:--'}
         </div>
         

@@ -84,38 +84,41 @@ export const GenreDetails = () => {
 
   return (
     <div style={{ paddingBottom: '32px' }}>
-      <div style={{ marginBottom: '32px', display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center' }}>
-        <button 
-          onClick={goBack}
-          className="hover-lift"
-          style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <div style={{ width: 'min(160px, 45vw)', aspectRatio: '1 / 1', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
+      {/* Back button on its own line, then cover + title side by side: fits any screen width */}
+      <button 
+        onClick={goBack}
+        className="hover-lift"
+        aria-label="Go back"
+        style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer', marginBottom: '20px' }}
+      >
+        <ArrowLeft size={20} />
+      </button>
+      <div style={{ marginBottom: '32px', display: 'flex', gap: 'clamp(14px, 4vw, 28px)', alignItems: 'center', maxWidth: '100%' }}>
+        <div style={{ width: 'clamp(104px, 32vw, 200px)', aspectRatio: '1 / 1', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
           <img 
             src={genre.imageUrl || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80'} 
             alt={genre.name} 
             onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80'; }}
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} 
           />
         </div>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-          <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '8px' }}>GENRE</span>
-          <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '16px', lineHeight: 1.1, minWidth: 0, wordBreak: 'break-word' }}>{genre.name}</h1>
+          <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '6px' }}>GENRE</span>
+          <h1 style={{ fontSize: 'clamp(1.6rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', margin: '0 0 14px', lineHeight: 1.1, overflowWrap: 'break-word' }}>{genre.name}</h1>
           
-          <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
             <button 
               onClick={() => discoveryResult && playList(genreTracks, 0, discoveryResult.context)}
               className="hover-lift"
-              style={{ backgroundColor: 'var(--brand-red)', color: '#fff', padding: '12px 32px', borderRadius: 'var(--radius-full)', fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', border: 'none', cursor: 'pointer' }}
+              style={{ backgroundColor: 'var(--brand-red)', color: '#fff', padding: '11px 20px', borderRadius: 'var(--radius-full)', fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
-              <Play size={18} fill="currentColor" /> Play Genre
+              <Play size={18} fill="currentColor" /> Play
             </button>
             <button 
               onClick={handleShuffle}
               className="hover-lift"
-              style={{ backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', padding: '12px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}
+              aria-label="Shuffle play"
+              style={{ backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', width: '42px', height: '42px', flexShrink: 0, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}
             >
               <Shuffle size={18} />
             </button>
@@ -132,7 +135,7 @@ export const GenreDetails = () => {
           <p style={{ color: 'var(--text-secondary)' }}>No tracks found in this genre.</p>
         </div>
       ) : (
-        <div style={{ marginTop: '48px' }}>
+        <div>
           <SectionHeader title="Popular Tracks" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             {genreTracks.map((song: Song, idx: number) => (

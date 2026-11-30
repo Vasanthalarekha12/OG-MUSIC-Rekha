@@ -104,43 +104,105 @@ async function lookup(song: Song, duration: number): Promise<Lyrics | null> {
   const title = cleanSongTitle(song.title, artist);
   if (!title) return null;
 
-  // 1. Exact match (fast, uses the song length)
-  if (artist && duration > 40) {
-    const params = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(Math.round(duration)) });
-    const exact = toLyrics(await getJson<LrcLibRecord>(`${API}/get?${params}`));
-    if (exact?.synced) return exact;
-  }
+  // All lookups start at the same moment (not one after another), so lyrics are ready
+  // about as fast as the song itself. Preference order is kept: exact match, then
+  // title + artist search, then a free-text search.
+  const exactP: Promise<Lyrics | null> = artist && duration > 40
+    ? getJson<LrcLibRecord>(`${API}/get?${new URLSearchParams({ track_name: title, artist_name: artist, duration: String(Math.round(duration)) })}`)
+        .then(r => { const l = toLyrics(r); return l?.synced ? l : null; })
+    : Promise.resolve(null);
+  const searchP = (params: URLSearchParams | null): Promise<Lyrics | null> => params
+    ? getJson<LrcLibRecord[]>(`${API}/search?${params}`).then(results => {
+        const best = results ? pickBest(results.slice(0, 20), duration) : null;
+        return best ? toLyrics(best) : null;
+      })
+    : Promise.resolve(null);
+  const byTitleArtist = searchP(artist ? new URLSearchParams({ track_name: title, artist_name: artist }) : null);
+  const freeText = searchP(new URLSearchParams({ q: artist ? `${title} ${artist}` : title }));
 
-  // 2. Search by title + artist, then by title only
-  const searches = [
-    artist ? new URLSearchParams({ track_name: title, artist_name: artist }) : null,
-    new URLSearchParams({ q: artist ? `${title} ${artist}` : title }),
-  ].filter(Boolean) as URLSearchParams[];
+  // Return the moment the best available answer is known, without waiting for slower ones
+  const ordered = [exactP, byTitleArtist, freeText];
+  return new Promise<Lyrics | null>(resolve => {
+    const results: (Lyrics | null | undefined)[] = [undefined, undefined, undefined];
+    const settle = () => {
+      // First synced result whose better-ranked lookups have all finished
+      for (let i = 0; i < ordered.length; i++) {
+        const r = results[i];
+        if (r === undefined) return; // a better lookup is still running
+        if (r?.synced) { resolve(r); return; }
+      }
+      // Nothing synced anywhere: fall back to plain lyrics, in the same order
+      resolve(results.find(r => r) || null);
+    };
+    ordered.forEach((p, i) => p.catch(() => null).then(r => { results[i] = r; settle(); }));
+  });
+}
 
-  for (const params of searches) {
-    const results = await getJson<LrcLibRecord[]>(`${API}/search?${params}`);
-    const best = results ? pickBest(results.slice(0, 20), duration) : null;
-    if (best) return toLyrics(best);
+// ---- Lyrics remembered on this phone, so a song played before shows its lyrics instantly ----
+const STORE_KEY = 'og_music_lyrics_v1';
+const STORE_MAX = 120;
+type Stored = Record<string, { l: Lyrics; t: number }>;
+let storeMem: Stored | null = null;
+function readStore(): Stored {
+  if (!storeMem) {
+    try { storeMem = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') as Stored; } catch { storeMem = {}; }
   }
-  return null;
+  return storeMem;
+}
+function writeStore(id: string, lyrics: Lyrics) {
+  try {
+    const all = readStore();
+    all[id] = { l: lyrics, t: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > STORE_MAX) {
+      keys.sort((a, b) => all[a].t - all[b].t).slice(0, keys.length - STORE_MAX).forEach(k => delete all[k]);
+    }
+    localStorage.setItem(STORE_KEY, JSON.stringify(all));
+  } catch { /* storage full / blocked: memory cache still works */ }
+}
+/** Lyrics already known for this song (memory or saved on the phone), without any network */
+export function getCachedLyrics(song: Song | null): Lyrics | null {
+  if (!song) return null;
+  return readStore()[song.id]?.l || null;
 }
 
 export function fetchLyrics(song: Song, duration: number): Promise<Lyrics | null> {
-  // Cache per song and per "length known or not", so a better match is tried once the length arrives
-  const key = `${song.id}|${duration > 40 ? 'len' : 'nolen'}`;
+  const saved = getCachedLyrics(song);
+  if (saved?.synced) return Promise.resolve(saved);
+
+  const hasLen = duration > 40;
+  const key = `${song.id}|${hasLen ? 'len' : 'nolen'}`;
   let pending = cache.get(key);
   if (!pending) {
-    pending = lookup(song, duration);
+    // A lookup without the length may already have found synced lyrics: reuse it
+    const earlier = hasLen ? cache.get(`${song.id}|nolen`) : undefined;
+    pending = (earlier
+      ? earlier.then(r => (r?.synced ? r : lookup(song, duration)))
+      : lookup(song, duration)
+    ).then(r => r || saved || null);
     cache.set(key, pending);
-    // Don't remember network failures forever: allow a retry later
-    pending.then(r => { if (!r) setTimeout(() => cache.delete(key), 5 * 60 * 1000); });
+    pending.then(r => {
+      if (r) writeStore(song.id, r);
+      // Don't remember network failures forever: allow a retry later
+      else setTimeout(() => cache.delete(key), 5 * 60 * 1000);
+    });
   }
   return pending;
 }
 
+/**
+ * Start looking up lyrics before they are shown (the moment a song is picked, and for the
+ * next song in the queue), so they appear together with the music.
+ */
+export function prefetchLyrics(song: Song | null | undefined): void {
+  if (!song) return;
+  const len = song.originalDuration || (song.duration && song.duration > 40 ? song.duration : 0);
+  fetchLyrics(song, len).catch(() => {});
+}
+
 export type LyricsStatus = 'idle' | 'loading' | 'ready' | 'none';
 
-/** Lyrics for the given song. Waits briefly for the real song length so the best match is found. */
+/** Lyrics for the given song, shown as soon as they are known (no waiting for the song length). */
 export function useLyrics(song: Song | null, duration: number): { status: LyricsStatus; lyrics: Lyrics | null } {
   const [state, setState] = useState<{ id: string | null; status: LyricsStatus; lyrics: Lyrics | null }>({
     id: null,
@@ -148,7 +210,7 @@ export function useLyrics(song: Song | null, duration: number): { status: Lyrics
     lyrics: null,
   });
   const songId = song?.id ?? null;
-  const knownLength = duration > 40 ? duration : (song?.originalDuration || 0);
+  const knownLength = duration > 40 ? duration : (song?.originalDuration || song?.duration || 0);
   const hasLength = knownLength > 40;
 
   useEffect(() => {
@@ -157,23 +219,29 @@ export function useLyrics(song: Song | null, duration: number): { status: Lyrics
       return;
     }
     let cancelled = false;
-    setState({ id: song.id, status: 'loading', lyrics: null });
-    // Give the player a moment to report the real length (better match), but don't wait forever
-    const delay = hasLength ? 0 : 1500;
-    const timer = window.setTimeout(() => {
-      fetchLyrics(song, knownLength).then(lyrics => {
-        if (!cancelled) setState({ id: song.id, status: lyrics ? 'ready' : 'none', lyrics });
+    // Show saved lyrics instantly; otherwise "loading" (but keep lyrics already on screen for this song)
+    const saved = getCachedLyrics(song);
+    setState(prev => (saved
+      ? { id: song.id, status: 'ready', lyrics: saved }
+      : prev.id === song.id && prev.lyrics ? prev : { id: song.id, status: 'loading', lyrics: null }));
+    fetchLyrics(song, knownLength).then(lyrics => {
+      if (cancelled) return;
+      setState(prev => {
+        // Never replace synced lyrics with a worse result
+        if (prev.id === song.id && prev.lyrics?.synced && !lyrics?.synced) return prev;
+        return { id: song.id, status: lyrics ? 'ready' : 'none', lyrics };
       });
-    }, delay);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+    });
+    return () => { cancelled = true; };
     // Re-run only when the song changes (or its length first becomes known)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songId, hasLength]);
 
-  if (state.id !== songId) return { status: song ? 'loading' : 'idle', lyrics: null };
+  if (state.id !== songId) {
+    const saved = getCachedLyrics(song);
+    if (saved) return { status: 'ready', lyrics: saved };
+    return { status: song ? 'loading' : 'idle', lyrics: null };
+  }
   return { status: state.status, lyrics: state.lyrics };
 }
 

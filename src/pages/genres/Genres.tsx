@@ -24,8 +24,9 @@ export const Genres = () => {
 
       <div style={{ 
         display: 'grid', 
-        gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', 
-        gap: '24px' 
+        // Two cards side by side on phones, more on wider screens
+        gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 150px), 1fr))', 
+        gap: '16px' 
       }}>
         {mockGenres.map((genre, index) => {
           const bg = gradients[index % gradients.length];

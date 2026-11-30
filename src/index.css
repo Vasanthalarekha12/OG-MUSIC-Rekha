@@ -592,3 +592,10 @@ input {
   background: rgba(239, 68, 68, 0.14);
   border-color: rgba(239, 68, 68, 0.4);
 }
+
+/* Song rows on phones: give the song title the room (smaller gaps, no length column) */
+@media (max-width: 480px) {
+  .track-row { gap: 10px !important; padding: 8px 6px !important; }
+  .track-row__index { width: 20px !important; font-size: var(--text-sm) !important; }
+  .track-row__duration { display: none; }
+}
