@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Plus, Music } from 'lucide-react';
 import { useLibrary } from '../../contexts/LibraryContext';
 import type { Song } from '../../types';
+import { showToast } from '../ui/Toast';
 
 interface AddToPlaylistModalProps {
   song: Song | null;
@@ -19,13 +21,14 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
     if (!newPlaylistName.trim()) return;
     setIsCreating(true);
     try {
-      const newPlaylist = await createPlaylist(newPlaylistName.trim(), 'Created by you');
-      await addSongToPlaylist(newPlaylist.id, song);
+      const name = newPlaylistName.trim();
+      await createPlaylist(name, undefined, [song]);
       setNewPlaylistName('');
+      showToast(`Added to new playlist "${name}"`, 'success');
       onClose();
     } catch (e) {
       console.error(e);
-      alert('Failed to create playlist');
+      showToast('Could not create the playlist. Please try again.', 'error');
     } finally {
       setIsCreating(false);
     }
@@ -34,15 +37,20 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
   const handleAddToExisting = async (playlistId: string) => {
     try {
       await addSongToPlaylist(playlistId, song);
+      showToast('Added to playlist', 'success');
       onClose();
     } catch (e) {
       console.error(e);
-      alert('Failed to add to playlist');
+      showToast('Could not add to the playlist. Please try again.', 'error');
     }
   };
 
-  return (
-    <div style={{
+  return createPortal(
+    <div
+      onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}
+      onTouchEnd={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      style={{
       position: 'fixed',
       inset: 0,
       zIndex: 9999,
@@ -66,7 +74,7 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px', borderBottom: '1px solid var(--border)' }}>
           <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>Add to Playlist</h3>
-          <button className="hover-lift" onClick={onClose} style={{ color: 'var(--text-secondary)' }}>
+          <button className="hover-lift" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent' }}>
             <X size={20} />
           </button>
         </div>
@@ -82,6 +90,7 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
                 onChange={e => setNewPlaylistName(e.target.value)}
                 style={{
                   padding: '12px',
+                  fontSize: '16px',
                   borderRadius: 'var(--radius-md)',
                   backgroundColor: 'var(--surface)',
                   border: '1px solid var(--brand-red)',
@@ -162,6 +171,7 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

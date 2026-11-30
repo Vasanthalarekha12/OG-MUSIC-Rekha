@@ -14,13 +14,21 @@ export const MusicParticles: React.FC = () => {
     if (!ctx) return;
 
     // Handle Resize
-    let width = canvas.width = window.innerWidth;
-    let height = canvas.height = window.innerHeight;
-
-    const onResize = () => {
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    const applySize = () => {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
+    applySize();
+
+    const onResize = () => applySize();
     window.addEventListener('resize', onResize);
 
     // Particle System
@@ -51,7 +59,9 @@ export const MusicParticles: React.FC = () => {
       let midEnergy = 0.2;
 
       // Extract Audio Data if supported and playing
-      if (webAudioSupported && audioEngine.analyser && isPlaying) {
+      // YouTube iframes never feed the analyser (it reads zeros), so use the fallback animation.
+      const analyserUsable = webAudioSupported && !!audioEngine.analyser && currentTrack?.sourceType !== 'youtube';
+      if (analyserUsable && audioEngine.analyser && isPlaying) {
         audioEngine.analyser.getByteFrequencyData(dataArray);
         let bassSum = 0;
         for (let i = 0; i < 10; i++) bassSum += dataArray[i];

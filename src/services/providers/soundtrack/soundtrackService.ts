@@ -51,6 +51,17 @@ function detectLanguage(title: string, genre?: string): string[] {
   return detected.length > 0 ? detected : ['indian'];
 }
 
+function primaryArtistSlug(artistName: string): string {
+  const primary = (artistName || '').split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|x|and)\s+/i)[0] || artistName;
+  return `artist-${slugify(primary.trim() || artistName)}`;
+}
+
+function yearOf(date?: string): number | undefined {
+  if (!date) return undefined;
+  const y = new Date(date).getFullYear();
+  return Number.isFinite(y) ? y : undefined;
+}
+
 function getHighResArtwork(url?: string): string | undefined {
   if (!url) return undefined;
   return url.replace('100x100bb', '1000x1000bb').replace('60x60bb', '1000x1000bb');
@@ -86,12 +97,12 @@ class SoundtrackService {
       // Filter and map albums
       const albums: Album[] = rawAlbums.map(raw => {
         const coverUrl = getHighResArtwork(raw.artworkUrl100);
-        const releaseYear = raw.releaseDate ? new Date(raw.releaseDate).getFullYear() : 2024;
+        const releaseYear = yearOf(raw.releaseDate);
         
         return {
           id: `soundtrack-album-${raw.collectionId}`,
           title: decodeHtmlEntities(raw.collectionName),
-          artistId: `artist-${raw.artistId || slugify(raw.artistName)}`,
+          artistId: primaryArtistSlug(decodeHtmlEntities(raw.artistName)),
           artistName: decodeHtmlEntities(raw.artistName),
           coverUrl,
           releaseYear,
@@ -171,12 +182,12 @@ class SoundtrackService {
       const albumTitle = rawAlbum ? decodeHtmlEntities(rawAlbum.collectionName) : 'Soundtrack Album';
       const albumArtist = rawAlbum ? decodeHtmlEntities(rawAlbum.artistName) : (rawTracks[0]?.artistName || 'Various Artists');
       const albumCover = getHighResArtwork(rawAlbum?.artworkUrl100 || rawTracks[0]?.artworkUrl100);
-      const releaseYear = rawAlbum?.releaseDate ? new Date(rawAlbum.releaseDate).getFullYear() : (rawTracks[0]?.releaseDate ? new Date(rawTracks[0].releaseDate).getFullYear() : 2024);
+      const releaseYear = yearOf(rawAlbum?.releaseDate) ?? yearOf(rawTracks[0]?.releaseDate);
 
       const canonicalAlbum: Album = {
         id: `soundtrack-album-${rawCollectionId}`,
         title: albumTitle,
-        artistId: rawAlbum?.artistId ? `artist-${rawAlbum.artistId}` : `artist-${slugify(albumArtist)}`,
+        artistId: primaryArtistSlug(albumArtist),
         artistName: albumArtist,
         coverUrl: albumCover,
         releaseYear,
@@ -213,7 +224,7 @@ class SoundtrackService {
           id: `soundtrack-track-${track.trackId}`,
           sourceType: 'og_music',
           title: trackTitle,
-          artistId: track.artistId ? `artist-${track.artistId}` : `artist-${slugify(trackArtist)}`,
+          artistId: primaryArtistSlug(trackArtist),
           artistName: trackArtist,
           albumId: `soundtrack-album-${rawCollectionId}`,
           albumName: albumTitle,
@@ -225,7 +236,7 @@ class SoundtrackService {
           trackNumber: track.trackNumber,
           discNumber: track.discNumber,
           releaseDate: track.releaseDate,
-          year: track.releaseDate ? new Date(track.releaseDate).getFullYear() : releaseYear,
+          year: yearOf(track.releaseDate) ?? releaseYear,
           languages,
           genreName: track.primaryGenreName,
           providerAlbumId: rawCollectionId,

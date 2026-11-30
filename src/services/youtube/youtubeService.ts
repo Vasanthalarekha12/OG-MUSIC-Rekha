@@ -3,13 +3,24 @@ import type { YouTubeSearchResponse, YouTubeSearchResult } from './youtubeTypes'
 import { youtubeCache } from './youtubeCache';
 import type { Song } from '../../types';
 
+// YouTube Data API returns HTML-escaped titles ("&#39;", "&amp;") — decode for display
+const decodeEntities = (text: string): string =>
+  (text || '')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
 export const normalizeYouTubeVideo = (item: YouTubeSearchResult): Song => {
   return {
     id: item.id.videoId || item.id.playlistId || item.id.channelId || item.id.kind,
     sourceType: 'youtube',
-    title: item.snippet.title,
+    title: decodeEntities(item.snippet.title),
     artistId: item.snippet.channelId,
-    artistName: item.snippet.channelTitle,
+    artistName: decodeEntities(item.snippet.channelTitle),
     coverUrl: item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url,
     embedUrl: item.id.videoId ? `https://www.youtube.com/embed/${item.id.videoId}` : undefined,
     videoUrl: item.id.videoId ? `https://www.youtube.com/watch?v=${item.id.videoId}` : undefined,
@@ -27,9 +38,9 @@ interface KeylessVideo {
 const keylessToSong = (v: KeylessVideo): Song => ({
   id: v.id,
   sourceType: 'youtube',
-  title: v.title,
+  title: decodeEntities(v.title),
   artistId: `yt-${v.channel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-  artistName: v.channel || 'YouTube',
+  artistName: decodeEntities(v.channel) || 'YouTube',
   coverUrl: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
   embedUrl: `https://www.youtube.com/embed/${v.id}`,
   videoUrl: `https://www.youtube.com/watch?v=${v.id}`,
@@ -178,7 +189,7 @@ class YouTubeService {
                 return {
                   id: videoId,
                   sourceType: 'youtube' as const,
-                  title: item.snippet.title,
+                  title: decodeEntities(item.snippet.title),
                   artistId: item.snippet.channelId,
                   artistName: item.snippet.channelTitle,
                   coverUrl: item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url,

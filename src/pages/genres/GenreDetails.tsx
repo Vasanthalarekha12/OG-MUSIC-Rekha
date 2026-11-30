@@ -14,7 +14,7 @@ import type { DiscoveryResult, Song, Artist } from '../../types';
 export const GenreDetails = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { playList, toggleShuffle } = usePlayer();
+  const { playList, toggleShuffle, isShuffle } = usePlayer();
 
   const [discoveryResult, setDiscoveryResult] = useState<DiscoveryResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -22,18 +22,29 @@ export const GenreDetails = () => {
   const [popularArtists, setPopularArtists] = useState<Artist[]>([]);
 
   useEffect(() => {
-    if (id) {
-      setLoading(true);
-      Promise.all([
-        musicDiscoveryService.getTracksByGenre(id),
-        musicDiscoveryService.getArtists()
-      ]).then(([res, artistsData]) => {
-        setDiscoveryResult(res);
-        setPopularArtists(artistsData);
-        setLoading(false);
-      }).catch(console.error);
-    }
+    if (!id) return;
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([
+      musicDiscoveryService.getTracksByGenre(id),
+      musicDiscoveryService.getArtists()
+    ]).then(([res, artistsData]) => {
+      if (cancelled) return;
+      setDiscoveryResult(res);
+      setPopularArtists(artistsData);
+    }).catch(err => {
+      console.error(err);
+      if (!cancelled) setDiscoveryResult(null);
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
   }, [id]);
+
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/genres');
+  };
 
   const genre = mockGenres.find(g => g.id === id);
   
@@ -41,7 +52,7 @@ export const GenreDetails = () => {
     return (
       <div style={{ padding: '48px', textAlign: 'center' }}>
         <h2 style={{ color: 'var(--text-primary)', marginBottom: '16px' }}>Genre Not Found</h2>
-        <button onClick={() => navigate('/genres')} style={{ padding: '8px 16px', borderRadius: '24px', backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}>Back to Genres</button>
+        <button onClick={goBack} style={{ padding: '8px 16px', borderRadius: '24px', backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}>Back to Genres</button>
       </div>
     );
   }
@@ -51,7 +62,7 @@ export const GenreDetails = () => {
   // Aggregate artists and albums based on matching tracks
   const matchingAlbums = genreTracks.reduce((acc: any[], song: Song) => {
     if (song.albumId && !acc.find((a: any) => a.id === song.albumId)) {
-      acc.push({ id: song.albumId, title: song.albumName || '', artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: 2024 });
+      acc.push({ id: song.albumId, title: song.albumName || '', artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: song.year });
     }
     return acc;
   }, []);
@@ -59,29 +70,29 @@ export const GenreDetails = () => {
   const matchingArtists = genreTracks.reduce((acc: Artist[], song: Song) => {
     if (song.artistId && !acc.find((a: Artist) => a.id === song.artistId)) {
       const artist = popularArtists.find(a => a.id === song.artistId);
-      if (artist) acc.push(artist);
+      acc.push(artist || { id: song.artistId, name: song.artistName });
     }
     return acc;
   }, []);
 
   const handleShuffle = () => {
-    toggleShuffle();
-    if (discoveryResult) {
-      playList(genreTracks, 0, discoveryResult.context);
-    }
+    if (!discoveryResult || genreTracks.length === 0) return;
+    if (!isShuffle) toggleShuffle();
+    const startIndex = Math.floor(Math.random() * genreTracks.length);
+    playList(genreTracks, startIndex, discoveryResult.context);
   };
 
   return (
     <div style={{ paddingBottom: '32px' }}>
-      <div style={{ marginBottom: '32px', display: 'flex', gap: '24px', alignItems: 'center' }}>
+      <div style={{ marginBottom: '32px', display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center' }}>
         <button 
-          onClick={() => navigate('/genres')}
+          onClick={goBack}
           className="hover-lift"
           style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
         >
           <ArrowLeft size={20} />
         </button>
-        <div style={{ width: '160px', height: '160px', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ width: 'min(160px, 45vw)', aspectRatio: '1 / 1', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
           <img 
             src={genre.imageUrl || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80'} 
             alt={genre.name} 
@@ -89,9 +100,9 @@ export const GenreDetails = () => {
             style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
           />
         </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
           <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '8px' }}>GENRE</span>
-          <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '16px', lineHeight: 1.1 }}>{genre.name}</h1>
+          <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '16px', lineHeight: 1.1, minWidth: 0, wordBreak: 'break-word' }}>{genre.name}</h1>
           
           <div style={{ display: 'flex', gap: '12px' }}>
             <button 

@@ -47,7 +47,7 @@ export const Home = () => {
       }
     };
     fetchData();
-  }, [history.length, favorites.length]);
+  }, [history[0]?.playedAt, favorites.length]);
 
   const [heroTrackFallback, setHeroTrackFallback] = useState<Song | null>(null);
 
@@ -249,7 +249,7 @@ export const Home = () => {
             {recentlyPlayed.map((song) => (
               <div key={song.id} style={{ minWidth: '160px', width: '160px', flex: '0 0 auto' }} className="card-scale">
                 <AlbumCard 
-                  album={{ id: song.albumId || song.id, title: song.albumName || song.title, artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: 2023 }}
+                  album={{ id: song.albumId || song.id, title: song.albumName || song.title, artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: song.year }}
                   onClick={() => play(song)}
                 />
               </div>
@@ -262,7 +262,7 @@ export const Home = () => {
         <section>
           <SectionHeader 
             title={recommendationHeadline} 
-            subtitle={recommendationHeadline === 'Made For You' ? 'Ranked from your listening activity' : 'What everyone is listening to right now'} 
+            subtitle={recommendationHeadline === 'Made For You' ? 'Ranked from your listening activity' : 'Popular on OG MUSIC'} 
           />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {trendingTracks.map((song, index) => (

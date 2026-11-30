@@ -4,12 +4,17 @@ import { useLibrary } from '../../contexts/LibraryContext';
 import { useNavigate } from 'react-router-dom';
 import { TrackRow } from '../../components/music/TrackRow';
 import { Trash2, Shuffle, Save, ArrowLeft } from 'lucide-react';
+import { showToast } from '../../components/ui/Toast';
 
 export const Queue = () => {
   const { currentTrack, queue, queueIndex, clearQueue, removeFromQueue, jumpToQueue, toggleShuffle, isShuffle } = usePlayer();
-  const { createPlaylist, addTrackToPlaylist } = useLibrary();
+  const { createPlaylist } = useLibrary();
   const navigate = useNavigate();
   const [isSaving, setIsSaving] = useState(false);
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/home');
+  };
 
   const upcomingTracks = queue.slice(queueIndex + 1);
 
@@ -19,18 +24,13 @@ export const Queue = () => {
     setIsSaving(true);
     try {
       const playlistName = `Queue ${new Date().toLocaleDateString()}`;
-      const playlist = await createPlaylist(playlistName, 'Saved from queue');
-      
-      // We can't await inside a map easily with parallel writes to the same local state,
-      // but in a real DB we'd batch this. Since addTrackToPlaylist handles state properly, we can loop.
-      for (const item of queue) {
-        await addTrackToPlaylist(playlist.id, item.song);
-      }
-      
+      // One write with every song (looping addTrackToPlaylist raced and kept only the last song)
+      const playlist = await createPlaylist(playlistName, 'Saved from queue', queue.map(item => item.song));
+      showToast(`Saved ${playlist.songs.length} songs as "${playlistName}"`, 'success');
       navigate(`/playlist/${playlist.id}`);
     } catch (e) {
       console.error(e);
-      alert('Failed to save queue as playlist');
+      showToast('Could not save the queue as a playlist. Please try again.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -38,23 +38,23 @@ export const Queue = () => {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '32px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px', marginBottom: '32px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: '1 1 200px' }}>
           <button 
-            onClick={() => navigate('/playlists')}
+            onClick={goBack}
             className="hover-lift"
-            style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
+            style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
           >
             <ArrowLeft size={20} />
           </button>
-          <div>
-            <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
+          <div style={{ minWidth: 0, wordBreak: 'break-word' }}>
+            <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
               Queue
             </h1>
             <p style={{ color: 'var(--text-secondary)' }}>{upcomingTracks.length} upcoming tracks</p>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: '16px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 16px' }}>
           <button 
             className="hover-lift" 
             onClick={toggleShuffle}

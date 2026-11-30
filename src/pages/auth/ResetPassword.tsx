@@ -291,7 +291,7 @@ export const ResetPassword: React.FC = () => {
                     borderRadius: '12px',
                     padding: '13px 44px 13px 44px',
                     color: '#FFFFFF',
-                    fontSize: '14px',
+                    fontSize: '16px',
                     outline: 'none',
                     transition: 'border-color 0.2s, box-shadow 0.2s'
                   }}
@@ -366,7 +366,7 @@ export const ResetPassword: React.FC = () => {
                     borderRadius: '12px',
                     padding: '13px 14px 13px 44px',
                     color: '#FFFFFF',
-                    fontSize: '14px',
+                    fontSize: '16px',
                     outline: 'none',
                     transition: 'border-color 0.2s, box-shadow 0.2s'
                   }}

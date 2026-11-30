@@ -1,14 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Search as SearchIcon, X as ClearIcon } from 'lucide-react';
-import { mockGenres } from '../../constants/mockData';
+import { mockGenres, mockPlaylists } from '../../constants/mockData';
+import { PlaylistCard } from '../../components/music/PlaylistCard';
+import { useLibrary } from '../../contexts/LibraryContext';
 import { TrackRow } from '../../components/music/TrackRow';
 import { SectionHeader } from '../../components/ui/SectionHeader';
 import { Artwork } from '../../components/ui/Artwork';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { useYouTubeSearch } from '../../services/youtube/youtubeHooks';
 import { musicDiscoveryService } from '../../services/musicDiscoveryService';
-import type { Song, Artist, Album } from '../../types';
+import type { Song, Artist, Album, Playlist } from '../../types';
 
 export const Search = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -25,10 +27,17 @@ export const Search = () => {
   const [results, setResults] = useState<Song[]>([]);
   const [artists, setArtists] = useState<Artist[]>([]);
   const [albums, setAlbums] = useState<Album[]>([]);
+  const [loading, setLoading] = useState(false);
+  const { playlists: userPlaylists } = useLibrary();
   
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
-    const saved = localStorage.getItem('og_music_recent_searches');
-    return saved ? JSON.parse(saved) : ['AR Rahman', 'Anirudh', 'Devara', 'RRR'];
+    try {
+      const saved = localStorage.getItem('og_music_recent_searches');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   });
 
   const saveRecentSearch = (q: string) => {
@@ -43,6 +52,7 @@ export const Search = () => {
   const handleTagClick = (tag: string) => {
     setLocalQuery(tag);
     setSearchParams({ q: tag });
+    saveRecentSearch(tag);
   };
 
   const clearRecent = () => {
@@ -109,39 +119,55 @@ export const Search = () => {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    if (!query.trim()) {
+      setResults([]);
+      setArtists([]);
+      setAlbums([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     const fetchResults = async () => {
-      if (!query.trim()) {
-        setResults([]);
-        setArtists([]);
-        setAlbums([]);
-        return;
-      }
       try {
         const [tracksRes, artistsRes, albumsRes] = await Promise.all([
           musicDiscoveryService.searchTracks(query),
           musicDiscoveryService.searchArtists(query),
           musicDiscoveryService.searchAlbums(query)
         ]);
-
+        if (cancelled) return;
         setResults(tracksRes.items);
-        setArtists(artistsRes);
+        setArtists(musicDiscoveryService.mergeArtistsFromSongs(query, artistsRes, tracksRes.items));
         setAlbums(albumsRes);
       } catch (e) {
         console.error('Search error', e);
+        if (!cancelled) {
+          setResults([]);
+          setArtists([]);
+          setAlbums([]);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
     const delayTimer = setTimeout(fetchResults, 300);
-    return () => clearTimeout(delayTimer);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayTimer);
+    };
   }, [query]);
 
-  // Save to recent searches when query changes and results exist
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (query.trim()) saveRecentSearch(query.trim());
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchingPlaylists: Playlist[] = normalizedQuery
+    ? [...userPlaylists, ...mockPlaylists.filter(fp => !userPlaylists.some(up => up.id === fp.id))].filter(pl => {
+        const title = (pl.title || pl.name || '').toLowerCase();
+        const desc = (pl.description || '').toLowerCase();
+        return title.includes(normalizedQuery) || desc.includes(normalizedQuery);
+      })
+    : [];
+
+  const searchContext = { type: 'search' as const, id: query, label: `Search: ${query}` };
 
   return (
     <div style={{ paddingBottom: '32px' }}>
@@ -260,6 +286,14 @@ export const Search = () => {
               ))}
             </div>
 
+            {loading && (
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>Searching...</p>
+            )}
+
+            {!loading && activeTab === 'SONGS' && results.length === 0 && (
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>No songs found.</p>
+            )}
+
             {(activeTab === 'ALL' || activeTab === 'SONGS') && results.length > 0 && (
               <>
                 {activeTab === 'ALL' && (
@@ -267,7 +301,7 @@ export const Search = () => {
                     <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '16px' }}>Top Result</h3>
                     <div 
                       className="hover-lift"
-                      onClick={() => playList(results, 0, { type: 'search', id: query, label: `Search: ${query}` })}
+                      onClick={() => { saveRecentSearch(query.trim()); playList(results, 0, searchContext); }}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -277,14 +311,16 @@ export const Search = () => {
                         borderRadius: 'var(--radius-lg)',
                         border: '1px solid var(--border)',
                         cursor: 'pointer',
-                        width: 'fit-content',
-                        minWidth: '300px'
+                        width: '100%',
+                        maxWidth: '480px',
+                        minWidth: 0,
+                        boxSizing: 'border-box'
                       }}
                     >
                       <Artwork src={results[0].coverUrl} alt={results[0].title} size={96} radius="md" />
-                      <div>
-                        <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>{results[0].title}</h2>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)' }}>Song • {results[0].artistName}</p>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{results[0].title}</h2>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Song • {results[0].artistName}</p>
                       </div>
                     </div>
                   </div>
@@ -298,7 +334,7 @@ export const Search = () => {
                         key={song.id} 
                         song={song} 
                         index={activeTab === 'ALL' ? index + 1 : index} 
-                        onPlayOverride={() => playList(results, activeTab === 'ALL' ? index + 1 : index, { type: 'search', id: query, label: `Search: ${query}` })}
+                        onPlayOverride={() => { saveRecentSearch(query.trim()); playList(results, activeTab === 'ALL' ? index + 1 : index, searchContext); }}
                       />
                     ))}
                   </div>
@@ -338,7 +374,7 @@ export const Search = () => {
                 {artists.length > 0 ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '16px' }}>
                     {artists.map(artist => (
-                      <div key={artist.id} onClick={() => navigate(`/artist/${artist.id}`)} style={{ cursor: 'pointer', textAlign: 'center' }} className="hover-lift">
+                      <div key={artist.id} onClick={() => { saveRecentSearch(query.trim()); navigate(`/artist/${artist.id}`); }} style={{ cursor: 'pointer', textAlign: 'center' }} className="hover-lift">
                         <div style={{ width: '120px', height: '120px', margin: '0 auto 8px', borderRadius: '50%', overflow: 'hidden' }}>
                           <Artwork src={artist.imageUrl} alt={artist.name} radius="full" fallbackType="artist" />
                         </div>
@@ -358,7 +394,7 @@ export const Search = () => {
                 {albums.length > 0 ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '16px' }}>
                     {albums.map(album => (
-                      <div key={album.id} onClick={() => navigate(`/album/${album.id}`)} style={{ cursor: 'pointer' }} className="card-scale">
+                      <div key={album.id} onClick={() => { saveRecentSearch(query.trim()); navigate(`/album/${album.id}`); }} style={{ cursor: 'pointer' }} className="card-scale">
                         <div style={{ width: '100%', aspectRatio: '1', borderRadius: '8px', overflow: 'hidden', marginBottom: '8px' }}>
                           <Artwork src={album.coverUrl} alt={album.title} radius="md" />
                         </div>
@@ -376,7 +412,19 @@ export const Search = () => {
             {(activeTab === 'ALL' || activeTab === 'PLAYLISTS') && (
               <div style={{ marginBottom: '32px' }}>
                 <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '16px' }}>Playlists</h3>
-                <p style={{ color: 'var(--text-secondary)' }}>No playlists matching your query.</p>
+                {matchingPlaylists.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))', gap: '16px' }}>
+                    {matchingPlaylists.map(pl => (
+                      <PlaylistCard
+                        key={pl.id}
+                        playlist={pl}
+                        onClick={() => { saveRecentSearch(query.trim()); navigate(`/playlist/${pl.id}`); }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--text-secondary)' }}>No playlists matching "{query}".</p>
+                )}
               </div>
             )}
 
@@ -420,7 +468,7 @@ export const Search = () => {
             )}
 
             <div style={{ marginBottom: '40px' }}>
-              <SectionHeader title="Trending Soundtracks & Searches" />
+              <SectionHeader title="Suggested searches" />
               <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                 {['Devara', 'RRR', 'Pushpa 2', 'Kalki 2898 AD', 'Anirudh', 'A.R. Rahman', 'Sid Sriram', 'Interstellar'].map(tag => (
                   <button 

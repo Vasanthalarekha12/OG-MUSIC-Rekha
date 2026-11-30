@@ -148,10 +148,10 @@ export const mockAlbums: Album[] = [
 ];
 
 export const mockPlaylists: Playlist[] = [
-  { id: 'p1', userId: 'u1', title: 'OG Mass Hits', description: 'High voltage mass anthems from Indian cinema.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80', songs: [] },
-  { id: 'p2', userId: 'u1', title: 'Late Night Melodies', description: 'Soulful acoustic & romantic Telugu melodies.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80', songs: [] },
-  { id: 'p3', userId: 'u1', title: 'Anirudh Explosion', description: 'Unstoppable beats and viral tracks by Anirudh.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1470229722913-7c090be5c520?w=500&q=80', songs: [] },
-  { id: 'p4', userId: 'u1', title: 'Pan-India Blockbusters', description: 'RRR, Pushpa 2, Kalki, Devara, KGF & Salaar.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80', songs: [] },
+  { id: 'p1', userId: 'u1', title: 'OG Mass Hits', description: 'High voltage mass anthems from Indian cinema.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80', songs: mockSongs.filter(s => ['devara-fear-song', 'pushpa2-pushpa-pushpa', 'rrr-naatu-naatu', 'kalki-bhairava-anthem', 'leo-naa-ready', 'animal-arjan-vailly'].includes(s.id)) },
+  { id: 'p2', userId: 'u1', title: 'Late Night Melodies', description: 'Soulful acoustic & romantic Telugu melodies.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80', songs: mockSongs.filter(s => ['devara-chuttamalle', 'pushpa2-angaaron'].includes(s.id)) },
+  { id: 'p3', userId: 'u1', title: 'Anirudh Explosion', description: 'Unstoppable beats and viral tracks by Anirudh.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1470229722913-7c090be5c520?w=500&q=80', songs: mockSongs.filter(s => s.artistName.includes('Anirudh')) },
+  { id: 'p4', userId: 'u1', title: 'Pan-India Blockbusters', description: 'RRR, Pushpa 2, Kalki, Devara & Animal.', isPublic: true, coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80', songs: mockSongs.filter(s => ['rrr-naatu-naatu', 'pushpa2-pushpa-pushpa', 'kalki-bhairava-anthem', 'devara-fear-song', 'animal-arjan-vailly', 'pushpa2-angaaron'].includes(s.id)) },
 ];
 
 export const mockGenres: Genre[] = [

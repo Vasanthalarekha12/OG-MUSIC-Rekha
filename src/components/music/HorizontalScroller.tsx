@@ -14,6 +14,11 @@ export const HorizontalScroller: React.FC<HorizontalScrollerProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isPaused, setIsPaused] = useState(false);
   const animFrameRef = useRef<number | null>(null);
+  const resumeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
+  }, []);
 
   useEffect(() => {
     if (!autoScroll) return;
@@ -52,10 +57,20 @@ export const HorizontalScroller: React.FC<HorizontalScrollerProps> = ({
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
-      onTouchStart={() => setIsPaused(true)}
+      onTouchStart={() => {
+        if (resumeTimeoutRef.current) {
+          clearTimeout(resumeTimeoutRef.current);
+          resumeTimeoutRef.current = null;
+        }
+        setIsPaused(true);
+      }}
       onTouchEnd={() => {
-        // Small delay before resuming auto-scroll after touch
-        setTimeout(() => setIsPaused(false), 2000);
+        // Resume auto-scroll only after 2.5s of touch idle
+        if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
+        resumeTimeoutRef.current = setTimeout(() => {
+          resumeTimeoutRef.current = null;
+          setIsPaused(false);
+        }, 2500);
       }}
     >
       <div 

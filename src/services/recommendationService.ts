@@ -162,9 +162,11 @@ class RecommendationService {
   /**
    * Record favorite toggle
    */
-  public recordFavorite(songId: string, isFavorite: boolean) {
-    if (this.signals[songId]) {
-      this.signals[songId].isFavorite = isFavorite;
+  public recordFavorite(songId: string, isFavorite: boolean, song?: Song) {
+    // Favoriting a never-played song is still a strong taste signal
+    const signal = this.signals[songId] || (song ? this.getOrCreateSignal(song) : undefined);
+    if (signal) {
+      signal.isFavorite = isFavorite;
       this.saveSignals();
     }
   }

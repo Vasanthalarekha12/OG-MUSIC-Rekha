@@ -120,7 +120,7 @@ export class MusicDiscoveryService {
             artistId: t.artistId,
             artistName: t.artistName,
             coverUrl: t.coverUrl,
-            releaseYear: t.year || (t.releaseDate ? parseInt(t.releaseDate as string) : 2024),
+            releaseYear: t.year || (t.releaseDate ? new Date(t.releaseDate as string).getFullYear() || undefined : undefined),
             providerAlbumId: t.providerAlbumId,
             albumUrl: t.albumUrl,
             songCount: 1
@@ -165,8 +165,9 @@ export class MusicDiscoveryService {
     // 3. Fallback search by title
     const cleanQuery = id.replace('soundtrack-album-', '').replace('album-', '').replace(/-/g, ' ');
     const searchResults = await soundtrackService.searchMovieSoundtracks(cleanQuery);
-    if (searchResults.length > 0) {
-      const match = searchResults[0];
+    const targetSlug = slugify(cleanQuery);
+    const match = searchResults.find(a => slugify(a.title) === targetSlug);
+    if (match) {
       const { album } = await soundtrackService.getAlbumWithTracks(match.providerAlbumId || match.id);
       return album || match;
     }
@@ -267,7 +268,16 @@ export class MusicDiscoveryService {
 
     // Resolve by name slug
     const cleanName = id.replace('artist-', '').replace(/-/g, ' ');
-    const portrait = await artistProfileService.resolveArtistPhoto(cleanName);
+    const [portrait, tracks] = await Promise.all([
+      artistProfileService.resolveArtistPhoto(cleanName),
+      this.getArtistTracks(id)
+    ]);
+    if (tracks.length > 0) {
+      const named = tracks.find(t => t.artistId === id) || tracks[0];
+      const performers = artistProfileService.splitPerformers(named.artistName);
+      return { id, name: performers[0] || named.artistName, imageUrl: portrait };
+    }
+    if (!portrait) return null;
     return {
       id,
       name: cleanName.replace(/\b\w/g, c => c.toUpperCase()),
@@ -304,9 +314,28 @@ export class MusicDiscoveryService {
       t.moods?.some(m => this.normalizeTerm(m) === normalized)
     );
 
+    const finalTracks = [...filtered];
+    if (finalTracks.length < 8) {
+      const seen = new Set(finalTracks.map(t => t.id));
+      for (const q of [`${mood} telugu songs`, `${mood} songs`]) {
+        if (finalTracks.length >= 25) break;
+        try {
+          const remote = await this.searchRemoteTracks(q);
+          for (const rt of remote) {
+            if (!seen.has(rt.id)) {
+              seen.add(rt.id);
+              finalTracks.push(rt);
+            }
+          }
+        } catch (err) {
+          console.warn(`Could not fetch additional tracks for mood ${mood}:`, err);
+        }
+      }
+    }
+
     return {
-      items: filtered,
-      total: filtered.length,
+      items: finalTracks,
+      total: finalTracks.length,
       context: {
         type: 'mood',
         id: mood,
@@ -372,8 +401,8 @@ export class MusicDiscoveryService {
     );
 
     return {
-      items: filtered.length > 0 ? filtered : langRes.items.slice(0, 10),
-      total: filtered.length > 0 ? filtered.length : Math.min(langRes.items.length, 10),
+      items: filtered,
+      total: filtered.length,
       context: {
         type: 'mood',
         id: `${language}-${mood}`,
@@ -414,6 +443,43 @@ export class MusicDiscoveryService {
     };
   }
 
+  /**
+   * Remote iTunes song search (no mood/language tags are stamped on results)
+   */
+  async searchRemoteTracks(term: string): Promise<Song[]> {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&media=music&limit=25&country=IN`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rawTracks = (data.results || []).filter((r: any) => r.wrapperType === 'track');
+    return rawTracks.map((t: any): Song => {
+      const duration = t.trackTimeMillis ? Math.round(t.trackTimeMillis / 1000) : 180;
+      const coverUrl = t.artworkUrl100 ? t.artworkUrl100.replace('100x100bb', '600x600bb') : undefined;
+      const artistName = decodeHtmlEntities(t.artistName || 'Unknown Artist');
+      const primaryArtist = artistProfileService.splitPerformers(artistName)[0] || artistName;
+      const year = t.releaseDate ? new Date(t.releaseDate).getFullYear() : NaN;
+      return {
+        id: `soundtrack-track-${t.trackId}`,
+        sourceType: 'og_music',
+        title: decodeHtmlEntities(t.trackName),
+        artistId: `artist-${slugify(primaryArtist)}`,
+        artistName,
+        albumId: `soundtrack-album-${t.collectionId}`,
+        albumName: decodeHtmlEntities(t.collectionName),
+        coverUrl,
+        audioUrl: t.previewUrl,
+        duration,
+        originalDuration: duration,
+        releaseDate: t.releaseDate,
+        year: Number.isFinite(year) ? year : undefined,
+        trackNumber: t.trackNumber,
+        discNumber: t.discNumber,
+        providerAlbumId: String(t.collectionId),
+        providerArtistId: t.artistId ? String(t.artistId) : undefined
+      };
+    });
+  }
+
   async searchTracks(query: string): Promise<DiscoveryResult> {
     const cleanQuery = (query || '').trim();
     if (!cleanQuery) return { items: [], total: 0, context: { type: 'search', id: '', label: 'Search' } };
@@ -433,37 +499,11 @@ export class MusicDiscoveryService {
 
     // Query official provider tracks for full search coverage (Hangover, Pushpa, etc.)
     try {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&entity=song&media=music&limit=25&country=IN`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const rawTracks = (data.results || []).filter((r: any) => r.wrapperType === 'track');
-        for (const t of rawTracks) {
-          const trackId = `soundtrack-track-${t.trackId}`;
-          if (!seenIds.has(trackId)) {
-            seenIds.add(trackId);
-            const duration = t.trackTimeMillis ? Math.round(t.trackTimeMillis / 1000) : 180;
-            const coverUrl = t.artworkUrl100 ? t.artworkUrl100.replace('100x100bb', '600x600bb') : undefined;
-            merged.push({
-              id: trackId,
-              sourceType: 'og_music',
-              title: decodeHtmlEntities(t.trackName),
-              artistId: `artist-${t.artistId || slugify(t.artistName)}`,
-              artistName: decodeHtmlEntities(t.artistName),
-              albumId: `soundtrack-album-${t.collectionId}`,
-              albumName: decodeHtmlEntities(t.collectionName),
-              coverUrl,
-              audioUrl: t.previewUrl,
-              duration,
-              originalDuration: duration,
-              releaseDate: t.releaseDate,
-              year: t.releaseDate ? new Date(t.releaseDate).getFullYear() : 2024,
-              trackNumber: t.trackNumber,
-              discNumber: t.discNumber,
-              providerAlbumId: String(t.collectionId),
-              providerArtistId: String(t.artistId)
-            });
-          }
+      const remote = await this.searchRemoteTracks(cleanQuery);
+      for (const rt of remote) {
+        if (!seenIds.has(rt.id)) {
+          seenIds.add(rt.id);
+          merged.push(rt);
         }
       }
     } catch (e) {
@@ -537,6 +577,25 @@ export class MusicDiscoveryService {
     const normalized = this.normalizeTerm(query);
     const artists = await this.getArtists();
     return artists.filter(a => a.name && this.normalizeTerm(a.name).includes(normalized));
+  }
+
+  /**
+   * Merge catalog artists with unique performers from song results that match the query
+   */
+  mergeArtistsFromSongs(query: string, catalogArtists: Artist[], songs: Song[]): Artist[] {
+    const normalized = this.normalizeTerm(query);
+    const merged: Artist[] = [...catalogArtists];
+    const seen = new Set(merged.map(a => this.normalizeTerm(a.name)));
+    for (const song of songs) {
+      if (!song.artistName) continue;
+      for (const name of artistProfileService.splitPerformers(song.artistName)) {
+        const norm = this.normalizeTerm(name);
+        if (!norm || seen.has(norm) || !norm.includes(normalized)) continue;
+        seen.add(norm);
+        merged.push({ id: `artist-${slugify(name)}`, name });
+      }
+    }
+    return merged;
   }
 
   /**

@@ -29,6 +29,14 @@ class DownloadService {
       };
     }
 
+    // iTunes/Apple audio URLs are 30-second previews, not the full song.
+    if (song.isPreview || /itunes\.apple\.com|mzstatic|audio-ssl/i.test(song.audioUrl)) {
+      return {
+        canDownload: false,
+        reason: 'Only a 30-second preview is available for this track, so it cannot be downloaded. Full songs stream online.'
+      };
+    }
+
     // Direct audio URL is available and authorized
     return { canDownload: true };
   }

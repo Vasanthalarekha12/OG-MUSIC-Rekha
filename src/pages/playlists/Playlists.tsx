@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Clock, Heart, List, Activity, Plus, ListMusic } from 'lucide-react';
 import { PlaylistCard } from '../../components/music/PlaylistCard';
 import { MusicGrid } from '../../components/music/MusicGrid';
+import { showToast } from '../../components/ui/Toast';
 import { useLibrary } from '../../contexts/LibraryContext';
+import { musicDiscoveryService } from '../../services/musicDiscoveryService';
 
 export const Playlists = () => {
   const navigate = useNavigate();
@@ -12,6 +14,15 @@ export const Playlists = () => {
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [featuredPlaylists, setFeaturedPlaylists] = useState<any[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    musicDiscoveryService.getFeaturedPlaylists()
+      .then(fps => { if (!cancelled) setFeaturedPlaylists(fps || []); })
+      .catch(err => console.error('Failed to load featured playlists', err));
+    return () => { cancelled = true; };
+  }, []);
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -19,14 +30,14 @@ export const Playlists = () => {
     
     setIsCreating(true);
     try {
-      const p = await createPlaylist(newTitle.trim(), newDescription.trim());
+      const p = await createPlaylist(newTitle.trim(), newDescription.trim() || undefined);
       setShowCreateModal(false);
       setNewTitle('');
       setNewDescription('');
       navigate(`/playlist/${p.id}`);
     } catch (err) {
       console.error(err);
-      alert('Failed to create playlist');
+      showToast('Could not create the playlist. Please try again.', 'error');
     } finally {
       setIsCreating(false);
     }
@@ -90,7 +101,7 @@ export const Playlists = () => {
         ))}
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
         <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-primary)' }}>My Playlists</h2>
         <button 
           className="hover-lift"
@@ -129,6 +140,18 @@ export const Playlists = () => {
             <PlaylistCard key={playlist.id} playlist={playlist} onClick={() => navigate(`/playlist/${playlist.id}`)} />
           ))}
         </MusicGrid>
+      )}
+
+      {featuredPlaylists.length > 0 && (
+        <section style={{ marginTop: '48px' }}>
+          <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>Featured playlists</h2>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>Curated collections from OG MUSIC</p>
+          <MusicGrid>
+            {featuredPlaylists.map(playlist => (
+              <PlaylistCard key={playlist.id} playlist={playlist} onClick={() => navigate(`/playlist/${playlist.id}`)} />
+            ))}
+          </MusicGrid>
+        </section>
       )}
 
       {showCreateModal && (

@@ -1,14 +1,17 @@
 import React, { useRef, useMemo, useState } from 'react';
 import { usePlayer } from '../../contexts/PlayerContext';
+import { showToast } from '../ui/Toast';
 
 interface PlayerWaveformProps {
   height?: number;
 }
 
 export const PlayerWaveform: React.FC<PlayerWaveformProps> = ({ height = 48 }) => {
-  const { currentTrack, currentTime, duration, seek } = usePlayer();
+  const { currentTrack, currentTime, duration, seek, isListenerMode } = usePlayer();
   const containerRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [dragPct, setDragPct] = useState<number | null>(null);
+  const isDisabled = isListenerMode || !duration;
 
   // Generate deterministic waveform based on track ID
   const bars = useMemo(() => {
@@ -34,47 +37,73 @@ export const PlayerWaveform: React.FC<PlayerWaveformProps> = ({ height = 48 }) =
     return result;
   }, [currentTrack]);
 
+  const pctFromEvent = (e: React.PointerEvent): number | null => {
+    if (!containerRef.current) return null;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width === 0) return null;
+    const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+    return x / rect.width;
+  };
+
   const handlePointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (isListenerMode) {
+      showToast('The room host controls playback', 'info');
+      return;
+    }
+    if (!duration) return;
     setIsDragging(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    handleSeekUpdate(e);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    setDragPct(pctFromEvent(e));
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!isDragging) return;
-    handleSeekUpdate(e);
+    const pct = pctFromEvent(e);
+    if (pct !== null) setDragPct(pct);
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
+  const finishDrag = (e: React.PointerEvent, commit: boolean) => {
+    if (!isDragging) return;
     setIsDragging(false);
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    const el = e.currentTarget;
+    if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    const pct = commit ? (pctFromEvent(e) ?? dragPct) : null;
+    setDragPct(null);
+    if (commit && pct !== null && duration > 0 && !isListenerMode) {
+      seek(pct * duration);
+    }
   };
 
-  const handleSeekUpdate = (e: React.PointerEvent) => {
-    if (!containerRef.current || duration === 0) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
-    const percentage = x / rect.width;
-    seek(percentage * duration);
-  };
-
-  const progressPercent = duration > 0 ? (currentTime / duration) : 0;
+  const progressPercent = dragPct !== null ? dragPct : (duration > 0 ? (currentTime / duration) : 0);
 
   return (
     <div 
       ref={containerRef}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerUp={(e) => finishDrag(e, true)}
+      onPointerCancel={(e) => finishDrag(e, false)}
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
+      data-no-swipe=""
+      role="slider"
+      aria-label="Seek"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(duration || 0)}
+      aria-valuenow={Math.round(progressPercent * (duration || 0))}
+      aria-disabled={isDisabled}
       style={{
+        opacity: isDisabled ? 0.4 : 1,
         height: `${height}px`,
         width: '100%',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '4px', // Increased gap to thin out lines
-        cursor: 'pointer',
+        cursor: isDisabled ? 'not-allowed' : 'pointer',
         touchAction: 'none' // Prevent scrolling while dragging
       }}
     >

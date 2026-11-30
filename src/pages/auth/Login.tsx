@@ -26,7 +26,7 @@ export const Login: React.FC = () => {
   const rawFrom = (location.state as any)?.from;
   const parsedFrom = typeof rawFrom === 'string'
     ? rawFrom
-    : rawFrom?.pathname || getAuthRedirectDestination() || '/home';
+    : (rawFrom?.pathname ? `${rawFrom.pathname}${rawFrom.search || ''}` : null) || getAuthRedirectDestination() || '/home';
   const destination = (parsedFrom === '/login' || parsedFrom === '/register') ? '/home' : parsedFrom;
 
   // Auto-redirect authenticated user away from login page
@@ -179,7 +179,7 @@ export const Login: React.FC = () => {
                 borderRadius: '12px',
                 padding: '13px 14px 13px 44px',
                 color: '#FFFFFF',
-                fontSize: '14px',
+                fontSize: '16px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}
@@ -246,7 +246,7 @@ export const Login: React.FC = () => {
                 borderRadius: '12px',
                 padding: '13px 44px 13px 44px',
                 color: '#FFFFFF',
-                fontSize: '14px',
+                fontSize: '16px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}

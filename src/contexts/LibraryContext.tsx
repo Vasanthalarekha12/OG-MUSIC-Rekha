@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { Playlist, Song } from '../types';
 import { useAuth } from './AuthContext';
@@ -16,7 +16,7 @@ interface LibraryContextType {
   isFavorite: (songId: string) => boolean;
   
   playlists: Playlist[];
-  createPlaylist: (title: string, description?: string) => Promise<Playlist>;
+  createPlaylist: (title: string, description?: string, initialSongs?: Song[]) => Promise<Playlist>;
   deletePlaylist: (playlistId: string) => Promise<void>;
   addTrackToPlaylist: (playlistId: string, song: Song) => Promise<void>;
   removeTrackFromPlaylist: (playlistId: string, songId: string) => Promise<void>;
@@ -35,6 +35,23 @@ interface LibraryContextType {
 
 const LibraryContext = createContext<LibraryContextType | undefined>(undefined);
 
+/** One-time upload of favorites/playlists created while signed out, then clear the local copy */
+async function mergeGuestLibrary(userId: string) {
+  try {
+    const favs: Song[] = JSON.parse(localStorage.getItem('og_music_favorites') || '[]');
+    const plays: Playlist[] = JSON.parse(localStorage.getItem('og_music_playlists') || '[]');
+    if (favs.length === 0 && plays.length === 0) return;
+    await Promise.all([
+      ...favs.map(song => userLibraryService.addFavorite(userId, song.id, song)),
+      ...plays.map(pl => userLibraryService.savePlaylist(userId, { ...pl, userId })),
+    ]);
+    localStorage.removeItem('og_music_favorites');
+    localStorage.removeItem('og_music_playlists');
+  } catch (e) {
+    console.warn('Guest library merge skipped:', e);
+  }
+}
+
 export const LibraryProvider = ({ children }: { children: ReactNode }) => {
   const { user } = useAuth();
   
@@ -43,6 +60,21 @@ export const LibraryProvider = ({ children }: { children: ReactNode }) => {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [playCounts, setPlayCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+
+  // Always-current mirrors so async actions never act on a stale snapshot
+  // (e.g. "create playlist then add song" in the same tick used to drop the new playlist)
+  const playlistsRef = useRef<Playlist[]>([]);
+  const historyRef = useRef<HistoryItem[]>([]);
+  const favoritesRef = useRef<Song[]>([]);
+  const countSongsRef = useRef<Record<string, Song>>({});
+  useEffect(() => { playlistsRef.current = playlists; }, [playlists]);
+  useEffect(() => { historyRef.current = history; }, [history]);
+  useEffect(() => { favoritesRef.current = favorites; }, [favorites]);
+
+  const commitPlaylists = useCallback((next: Playlist[]) => {
+    playlistsRef.current = next;
+    setPlaylists(next);
+  }, []);
 
   // Sync with Firestore or LocalStorage on mount/auth change
   useEffect(() => {
@@ -53,17 +85,21 @@ export const LibraryProvider = ({ children }: { children: ReactNode }) => {
       try {
         if (user) {
           // Load from Firestore
-          const [favs, hist, plays, counts] = await Promise.all([
+          // Carry over anything saved while signed out (favorites / playlists) into the account
+          await mergeGuestLibrary(user.id);
+          const [favs, hist, plays, counts, countSongs] = await Promise.all([
             userLibraryService.getFavorites(user.id),
             userLibraryService.getHistory(user.id),
             userLibraryService.getPlaylists(user.id),
-            userLibraryService.getPlayCounts(user.id)
+            userLibraryService.getPlayCounts(user.id),
+            userLibraryService.getPlayCountSongs(user.id).catch(() => ({} as Record<string, Song>)),
           ]);
           if (isMounted) {
             setFavorites(favs);
             setHistory(hist as HistoryItem[]);
             setPlaylists(plays);
             setPlayCounts(counts);
+            countSongsRef.current = countSongs;
           }
         } else {
           // Load from LocalStorage
@@ -102,10 +138,11 @@ export const LibraryProvider = ({ children }: { children: ReactNode }) => {
   }, [favorites, playlists, history, playCounts, user, loading]);
 
   const toggleFavorite = useCallback(async (song: Song) => {
-    // Optimistic UI update
-    const isFav = favorites.some(f => f.id === song.id);
-    setFavorites(prev => isFav ? prev.filter(f => f.id !== song.id) : [...prev, song]);
-    recommendationService.recordFavorite(song.id, !isFav);
+    const isFav = favoritesRef.current.some(f => f.id === song.id);
+    const next = isFav ? favoritesRef.current.filter(f => f.id !== song.id) : [...favoritesRef.current, song];
+    favoritesRef.current = next;
+    setFavorites(next);
+    recommendationService.recordFavorite(song.id, !isFav, song);
 
     if (user) {
       try {
@@ -116,162 +153,154 @@ export const LibraryProvider = ({ children }: { children: ReactNode }) => {
         }
       } catch (e) {
         console.error('Failed to sync favorite', e);
-        // Rollback
-        setFavorites(prev => !isFav ? prev.filter(f => f.id !== song.id) : [...prev, song]);
+        const rolledBack = !isFav ? favoritesRef.current.filter(f => f.id !== song.id) : [...favoritesRef.current, song];
+        favoritesRef.current = rolledBack;
+        setFavorites(rolledBack);
       }
     }
-  }, [favorites, user]);
+  }, [user]);
 
   const isFavorite = useCallback((songId: string) => {
     return favorites.some(f => f.id === songId);
   }, [favorites]);
 
-  const createPlaylist = useCallback(async (title: string, description?: string) => {
+  const createPlaylist = useCallback(async (title: string, description?: string, initialSongs: Song[] = []) => {
+    const unique = initialSongs.filter((s, i, arr) => arr.findIndex(x => x.id === s.id) === i);
     const newPlaylist: Playlist = {
       id: `p_${Date.now()}`,
       userId: user?.id || 'local',
       title,
       name: title,
-      description,
+      ...(description ? { description } : {}),
       isPublic: false,
-      songs: [],
+      songs: unique,
       createdAt: new Date().toISOString()
     };
-    
-    // Optimistic update
-    setPlaylists(prev => [newPlaylist, ...prev]);
-    
+
+    commitPlaylists([newPlaylist, ...playlistsRef.current]);
+    unique.forEach(s => recommendationService.recordPlaylistAdd(s));
+
     if (user) {
       try {
         await userLibraryService.savePlaylist(user.id, newPlaylist);
       } catch (e) {
         console.error('Failed to create playlist', e);
-        setPlaylists(prev => prev.filter(p => p.id !== newPlaylist.id)); // rollback
+        commitPlaylists(playlistsRef.current.filter(p => p.id !== newPlaylist.id));
         throw e;
       }
     }
     return newPlaylist;
-  }, [user]);
+  }, [user, commitPlaylists]);
 
   const deletePlaylist = useCallback(async (playlistId: string) => {
-    const original = [...playlists];
-    setPlaylists(prev => prev.filter(p => p.id !== playlistId));
-    
+    const original = playlistsRef.current;
+    commitPlaylists(original.filter(p => p.id !== playlistId));
+
     if (user) {
       try {
         await userLibraryService.deletePlaylist(user.id, playlistId);
       } catch (e) {
         console.error('Failed to delete playlist', e);
-        setPlaylists(original); // rollback
+        commitPlaylists(original);
       }
     }
-  }, [playlists, user]);
+  }, [user, commitPlaylists]);
+
+  const updatePlaylist = useCallback(async (playlistId: string, change: (p: Playlist) => Playlist) => {
+    const original = playlistsRef.current;
+    let target: Playlist | undefined;
+    const next = original.map(p => {
+      if (p.id !== playlistId) return p;
+      target = change(p);
+      return target;
+    });
+    if (!target) return;
+    commitPlaylists(next);
+    if (user) {
+      try {
+        await userLibraryService.savePlaylist(user.id, target);
+      } catch (e) {
+        console.error('Failed to update playlist', e);
+        commitPlaylists(original);
+        throw e;
+      }
+    }
+  }, [user, commitPlaylists]);
 
   const addTrackToPlaylist = useCallback(async (playlistId: string, song: Song) => {
-    const original = [...playlists];
     recommendationService.recordPlaylistAdd(song);
-    const updatedPlaylists = playlists.map(p => {
-      if (p.id === playlistId && !p.songs.find(s => s.id === song.id)) {
-        return { ...p, songs: [...p.songs, song] };
-      }
-      return p;
-    });
-    setPlaylists(updatedPlaylists);
-
-    if (user) {
-      try {
-        const target = updatedPlaylists.find(p => p.id === playlistId);
-        if (target) await userLibraryService.savePlaylist(user.id, target);
-      } catch (e) {
-        console.error('Failed to add track', e);
-        setPlaylists(original);
-      }
-    }
-  }, [playlists, user]);
+    await updatePlaylist(playlistId, p =>
+      p.songs.some(s => s.id === song.id) ? p : { ...p, songs: [...p.songs, song] }
+    );
+  }, [updatePlaylist]);
 
   const removeTrackFromPlaylist = useCallback(async (playlistId: string, songId: string) => {
-    const original = [...playlists];
-    const updatedPlaylists = playlists.map(p => {
-      if (p.id === playlistId) {
-        return { ...p, songs: p.songs.filter(s => s.id !== songId) };
-      }
-      return p;
-    });
-    setPlaylists(updatedPlaylists);
-
-    if (user) {
-      try {
-        const target = updatedPlaylists.find(p => p.id === playlistId);
-        if (target) await userLibraryService.savePlaylist(user.id, target);
-      } catch (e) {
-        console.error('Failed to remove track', e);
-        setPlaylists(original);
-      }
-    }
-  }, [playlists, user]);
+    await updatePlaylist(playlistId, p => ({ ...p, songs: p.songs.filter(s => s.id !== songId) }));
+  }, [updatePlaylist]);
 
   const addSongToPlaylist = addTrackToPlaylist;
 
   const addToHistory = useCallback(async (song: Song) => {
-    setHistory(prev => {
-      const last = prev[0];
-      if (last && last.song.id === song.id && (Date.now() - last.playedAt) < 300000) {
-        return prev; // Debounce history saving within 5 mins
-      }
-      const newItem = { song, playedAt: Date.now() };
-      
-      // Async Firebase write without blocking UI
-      if (user) {
-        userLibraryService.addHistory(user.id, newItem).catch(console.error);
-        userLibraryService.incrementPlayCount(user.id, song).catch(console.error);
-      }
-      
-      // Update local playcounts
-      setPlayCounts(counts => ({
-        ...counts,
-        [song.id]: (counts[song.id] || 0) + 1
-      }));
-      
-      return [newItem, ...prev].slice(0, 100);
-    });
+    const prev = historyRef.current;
+    const last = prev[0];
+    if (last && last.song.id === song.id && (Date.now() - last.playedAt) < 300000) {
+      return; // Same song again within 5 minutes counts once
+    }
+    const newItem = { song, playedAt: Date.now() };
+    const next = [newItem, ...prev].slice(0, 100);
+    historyRef.current = next;
+    setHistory(next);
+    countSongsRef.current = { ...countSongsRef.current, [song.id]: song };
+    setPlayCounts(counts => ({ ...counts, [song.id]: (counts[song.id] || 0) + 1 }));
+
+    // Side effects run exactly once (they used to live inside a state updater, which
+    // React StrictMode runs twice, so every play was written and counted twice)
+    if (user) {
+      userLibraryService.addHistory(user.id, newItem).catch(console.error);
+      userLibraryService.incrementPlayCount(user.id, song).catch(console.error);
+    }
   }, [user]);
 
   const getMostPlayed = useCallback(() => {
-    // Unique songs from history to resolve names/artworks easily
-    const songMap = new Map<string, Song>();
+    const songMap = new Map<string, Song>(Object.entries(countSongsRef.current));
     history.forEach(h => {
       if (!songMap.has(h.song.id)) songMap.set(h.song.id, h.song);
     });
-    
+
     return Object.entries(playCounts)
-      .filter(([id]) => songMap.has(id)) // Only show if we have the full song object recorded
+      .filter(([id]) => songMap.has(id))
       .map(([id, count]) => ({ song: songMap.get(id)!, count }))
       .sort((a, b) => b.count - a.count);
   }, [history, playCounts]);
 
   const clearHistory = useCallback(async () => {
-    const original = [...history];
+    const original = historyRef.current;
+    historyRef.current = [];
     setHistory([]);
     if (user) {
       try {
         await userLibraryService.clearHistory(user.id);
-      } catch (e) {
+      } catch {
+        historyRef.current = original;
         setHistory(original);
       }
     }
-  }, [history, user]);
+  }, [user]);
 
   const removeFromHistory = useCallback(async (timestamp: number) => {
-    const original = [...history];
-    setHistory(prev => prev.filter(h => h.playedAt !== timestamp));
+    const original = historyRef.current;
+    const next = original.filter(h => h.playedAt !== timestamp);
+    historyRef.current = next;
+    setHistory(next);
     if (user) {
       try {
         await userLibraryService.removeFromHistory(user.id, timestamp.toString());
-      } catch (e) {
+      } catch {
+        historyRef.current = original;
         setHistory(original);
       }
     }
-  }, [history, user]);
+  }, [user]);
 
   return (
     <LibraryContext.Provider

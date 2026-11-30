@@ -430,3 +430,20 @@ input {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+
+/* ---- Shared utilities referenced across components (were missing: spinners froze, panels had no open animation) ---- */
+:root {
+  --surface-active: rgba(255, 22, 22, 0.08);
+  --brand-red-glow: rgba(255, 22, 22, 0.35);
+  --border-hover: rgba(255, 255, 255, 0.18);
+}
+.animate-spin, .spin-animation { animation: spin 1s linear infinite; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slideUpFade { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes slideRightFade { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes pulseGlow { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.7; } }
+@supports not (height: 100dvh) {
+  /* Older browsers: fall back to the classic viewport unit */
+  .og-fallback-vh { height: 100vh; }
+}

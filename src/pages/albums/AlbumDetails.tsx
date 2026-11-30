@@ -11,6 +11,10 @@ export const AlbumDetails = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { playList } = usePlayer();
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/albums');
+  };
   const [album, setAlbum] = useState<Album | null>(null);
   const [albumTracks, setAlbumTracks] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,23 +65,23 @@ export const AlbumDetails = () => {
 
   return (
     <div style={{ paddingBottom: '32px' }}>
-      <div style={{ marginBottom: '32px', display: 'flex', gap: '24px', alignItems: 'flex-start' }}>
+      <div style={{ marginBottom: '32px', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-start' }}>
         <button 
-          onClick={() => navigate('/albums')}
+          onClick={goBack}
           className="hover-lift"
-          style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
+          style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
         >
           <ArrowLeft size={20} />
         </button>
-        <div style={{ width: '200px', height: '200px', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ width: 'min(200px, 60vw)', aspectRatio: '1 / 1', borderRadius: '16px', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
           <img src={album.coverUrl} alt={album.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', minHeight: '200px' }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0, wordBreak: 'break-word', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', minHeight: 'min(200px, 60vw)' }}>
           <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '8px' }}>ALBUM</span>
-          <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '8px', lineHeight: 1.1 }}>{album.title}</h1>
+          <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '8px', lineHeight: 1.1 }}>{album.title}</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)', marginBottom: '16px', fontWeight: 600 }}>{album.artistName} • {album.releaseYear} • {albumTracks.length} tracks</p>
           
-          <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
             <button 
               onClick={handlePlayAlbum}
               className="hover-lift"

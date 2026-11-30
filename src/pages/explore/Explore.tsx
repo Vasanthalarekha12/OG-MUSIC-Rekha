@@ -43,27 +43,26 @@ export const Explore = () => {
   const [featuredPlaylists, setFeaturedPlaylists] = useState<any[]>([]);
 
   useEffect(() => {
-    if (activeMood && activeLanguage) {
-      setLoadingDiscovery(true);
-      musicDiscoveryService.getTracksByMoodAndLanguage(activeMood, activeLanguage).then(res => {
-        setDiscoveryResult(res);
-        setLoadingDiscovery(false);
-      });
-    } else if (activeMood) {
-      setLoadingDiscovery(true);
-      musicDiscoveryService.getTracksByMood(activeMood).then(res => {
-        setDiscoveryResult(res);
-        setLoadingDiscovery(false);
-      });
-    } else if (activeLanguage) {
-      setLoadingDiscovery(true);
-      musicDiscoveryService.getTracksByLanguage(activeLanguage).then(res => {
-        setDiscoveryResult(res);
-        setLoadingDiscovery(false);
-      });
-    } else {
+    if (!activeMood && !activeLanguage) {
       setDiscoveryResult(null);
+      setLoadingDiscovery(false);
+      return;
     }
+    let cancelled = false;
+    setLoadingDiscovery(true);
+    const request = activeMood && activeLanguage
+      ? musicDiscoveryService.getTracksByMoodAndLanguage(activeMood, activeLanguage)
+      : activeMood
+      ? musicDiscoveryService.getTracksByMood(activeMood)
+      : musicDiscoveryService.getTracksByLanguage(activeLanguage!);
+    request
+      .then(res => { if (!cancelled) setDiscoveryResult(res); })
+      .catch(err => {
+        console.error(err);
+        if (!cancelled) setDiscoveryResult(null);
+      })
+      .finally(() => { if (!cancelled) setLoadingDiscovery(false); });
+    return () => { cancelled = true; };
   }, [activeMood, activeLanguage]);
 
   useEffect(() => {
@@ -95,7 +94,7 @@ export const Explore = () => {
 
     const matchingAlbums = matchingTracks.reduce((acc: any[], song: Song) => {
       if (song.albumId && !acc.find((a: any) => a.id === song.albumId)) {
-        acc.push({ id: song.albumId, title: song.albumName || '', artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: 2024 });
+        acc.push({ id: song.albumId, title: song.albumName || '', artistId: song.artistId, artistName: song.artistName, coverUrl: song.coverUrl, releaseYear: song.year });
       }
       return acc;
     }, []);
@@ -104,7 +103,7 @@ export const Explore = () => {
       if (song.artistId && !acc.find((a: Artist) => a.id === song.artistId)) {
         // Find it in the fetched artists state (we will add state for it)
         const artist = popularArtists.find(a => a.id === song.artistId);
-        if (artist) acc.push(artist);
+        acc.push(artist || { id: song.artistId, name: song.artistName });
       }
       return acc;
     }, []);
@@ -113,7 +112,10 @@ export const Explore = () => {
       <div style={{ paddingBottom: '32px' }}>
         <div style={{ marginBottom: '32px', display: 'flex', alignItems: 'center', gap: '16px' }}>
           <button 
-            onClick={() => navigate('/explore')}
+            onClick={() => {
+              if (window.history.length > 1) navigate(-1);
+              else navigate('/explore');
+            }}
             className="hover-lift"
             style={{ 
               width: '40px', height: '40px', 
@@ -228,21 +230,21 @@ export const Explore = () => {
       </div>
 
       <section style={{ marginBottom: '40px' }}>
-        <SectionHeader title="Trending Music" subtitle="Most popular right now" />
+        <SectionHeader title="Popular in OG MUSIC" subtitle="Top picks from our catalog" />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: '8px 16px' }}>
           {trendingTracks.slice(0, 6).map((song, i) => (
             <TrackRow 
               key={song.id} 
               song={song} 
               index={i} 
-              onPlayOverride={() => playList(trendingTracks, i, { type: 'playlist', id: 'explore-trending', label: 'Explore Trending' })}
+              onPlayOverride={() => playList(trendingTracks, i, { type: 'playlist', id: 'explore-trending', label: 'Popular in OG MUSIC' })}
             />
           ))}
         </div>
       </section>
 
       <section style={{ marginBottom: '40px' }}>
-        <SectionHeader title="Top Artists" subtitle="Trending creators" actionText="View all" actionLink="/artists" />
+        <SectionHeader title="Top Artists" subtitle="Artists in our catalog" actionText="View all" actionLink="/artists" />
         <HorizontalScroller>
           {popularArtists.map((artist) => (
             <div 
@@ -258,7 +260,7 @@ export const Explore = () => {
       </section>
 
       <section style={{ marginBottom: '40px' }}>
-        <SectionHeader title="Top Albums" subtitle="New and hot releases" actionText="View all" actionLink="/albums" />
+        <SectionHeader title="Top Albums" subtitle="Soundtracks in our catalog" actionText="View all" actionLink="/albums" />
         <HorizontalScroller>
           {popularAlbums.map((album) => (
             <div key={album.id} style={{ minWidth: '160px', width: '160px', flex: '0 0 auto' }} className="card-scale">
@@ -295,7 +297,7 @@ export const Explore = () => {
               <button 
                 key={genre} 
                 className="hover-lift" 
-                onClick={() => setSearchParams({ mood: genre })}
+                onClick={() => setSearchParams(prev => { const next = new URLSearchParams(prev); next.set('mood', genre); return next; })}
                 style={{
                   padding: '12px 24px',
                   borderRadius: 'var(--radius-full)',
@@ -318,7 +320,7 @@ export const Explore = () => {
               <button 
                 key={genre} 
                 className="hover-lift" 
-                onClick={() => setSearchParams({ language: genre })}
+                onClick={() => setSearchParams(prev => { const next = new URLSearchParams(prev); next.set('language', genre); return next; })}
                 style={{
                   padding: '12px 24px',
                   borderRadius: 'var(--radius-full)',
@@ -346,7 +348,7 @@ export const Explore = () => {
         ) : indiaCharts.data.length > 0 ? (
           <HorizontalScroller>
             {indiaCharts.data.map((video) => (
-              <div key={`yt-ind-${video.id}`} style={{ width: '280px', flex: '0 0 auto' }} className="card-scale">
+              <div key={`yt-ind-${video.id}`} style={{ width: '280px', flex: '0 0 auto', cursor: 'pointer' }} className="card-scale" onClick={() => navigate(`/youtube?v=${video.id}`)}>
                 <div style={{ position: 'relative', width: '100%', aspectRatio: '16/9', borderRadius: 'var(--radius-md)', overflow: 'hidden', cursor: 'pointer', marginBottom: '8px' }}>
                   <img src={video.coverUrl} alt={video.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity 0.2s ease' }} className="play-overlay">
@@ -372,7 +374,7 @@ export const Explore = () => {
         ) : devotionalHits.data.length > 0 ? (
           <HorizontalScroller>
             {devotionalHits.data.map((video) => (
-              <div key={`yt-dev-${video.id}`} style={{ width: '280px', flex: '0 0 auto' }} className="card-scale">
+              <div key={`yt-dev-${video.id}`} style={{ width: '280px', flex: '0 0 auto', cursor: 'pointer' }} className="card-scale" onClick={() => navigate(`/youtube?v=${video.id}`)}>
                 <div style={{ position: 'relative', width: '100%', aspectRatio: '16/9', borderRadius: 'var(--radius-md)', overflow: 'hidden', cursor: 'pointer', marginBottom: '8px' }}>
                   <img src={video.coverUrl} alt={video.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity 0.2s ease' }} className="play-overlay">

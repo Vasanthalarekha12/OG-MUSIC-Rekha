@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { usePlayer } from '../../contexts/PlayerContext';
+import { showToast } from '../ui/Toast';
 import { Settings2, ArrowLeft, CheckCircle2, RotateCw, ChevronUp, ChevronDown, Headphones, Volume2, FastForward, Volume, ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface EqualizerPanelProps {
@@ -18,33 +19,43 @@ const EQ_PRESETS = {
 
 const BANDS = ['60 Hz', '230 Hz', '910 Hz', '4 kHz', '14 kHz'];
 
-const Switch = ({ checked, onChange }: { checked: boolean, onChange: () => void }) => (
-  <div 
+const TAP: React.CSSProperties = { minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 };
+
+const Switch = ({ checked, onChange, label }: { checked: boolean, onChange: () => void, label?: string }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
     onClick={onChange}
-    style={{
-      width: '36px',
-      height: '20px',
-      borderRadius: '20px',
-      backgroundColor: checked ? 'rgba(255, 22, 22, 0.2)' : '#333',
-      position: 'relative',
-      cursor: 'pointer',
-      display: 'flex',
-      alignItems: 'center',
-      padding: '2px',
-      boxShadow: checked ? '0 0 10px rgba(255, 22, 22, 0.4)' : 'none',
-      transition: 'all 0.3s'
-    }}
+    style={TAP}
   >
-    <div style={{
-      width: '16px',
-      height: '16px',
-      borderRadius: '50%',
-      backgroundColor: checked ? 'var(--brand-red)' : '#888',
-      transform: checked ? 'translateX(16px)' : 'translateX(0)',
-      transition: 'all 0.3s',
-      boxShadow: checked ? '0 0 8px var(--brand-red)' : 'none'
-    }} />
-  </div>
+    <span
+      style={{
+        width: '36px',
+        height: '20px',
+        borderRadius: '20px',
+        backgroundColor: checked ? 'rgba(255, 22, 22, 0.2)' : '#333',
+        position: 'relative',
+        display: 'flex',
+        alignItems: 'center',
+        padding: '2px',
+        boxSizing: 'border-box',
+        boxShadow: checked ? '0 0 10px rgba(255, 22, 22, 0.4)' : 'none',
+        transition: 'all 0.3s'
+      }}
+    >
+      <span style={{
+        width: '16px',
+        height: '16px',
+        borderRadius: '50%',
+        backgroundColor: checked ? 'var(--brand-red)' : '#888',
+        transform: checked ? 'translateX(16px)' : 'translateX(0)',
+        transition: 'all 0.3s',
+        boxShadow: checked ? '0 0 8px var(--brand-red)' : 'none'
+      }} />
+    </span>
+  </button>
 );
 
 const RangeSliderRow = ({ 
@@ -57,7 +68,9 @@ const RangeSliderRow = ({
   step, 
   onChange,
   rightLabel,
-  hasReset = true
+  hasReset = true,
+  disabled = false,
+  onDisabledTap
 }: any) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
@@ -71,10 +84,17 @@ const RangeSliderRow = ({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           {rightLabel && <span style={{ fontSize: '10px', color: '#666', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.05)', padding: '4px 8px', borderRadius: '4px' }}>{rightLabel}</span>}
-          {hasReset && <RotateCw size={16} color="var(--text-muted)" style={{ cursor: 'pointer' }} onClick={() => onChange((max - min)/2 + min)} />}
+          {hasReset && (
+            <button type="button" aria-label={'Reset ' + title} style={TAP} onClick={() => (disabled ? onDisabledTap?.() : onChange((max - min)/2 + min))}>
+              <RotateCw size={16} color="var(--text-muted)" />
+            </button>
+          )}
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+      <div
+        style={{ display: 'flex', alignItems: 'center', gap: '16px', opacity: disabled ? 0.4 : 1 }}
+        onClick={() => { if (disabled) onDisabledTap?.(); }}
+      >
         <ChevronLeft size={20} color="var(--text-muted)" />
         <input 
           type="range"
@@ -82,9 +102,14 @@ const RangeSliderRow = ({
           max={max}
           step={step}
           value={value}
+          disabled={disabled}
+          aria-disabled={disabled || undefined}
           onChange={(e) => onChange(parseFloat(e.target.value))}
           style={{
             flex: 1,
+            minWidth: 0,
+            touchAction: 'none',
+            pointerEvents: disabled ? 'none' : 'auto',
             appearance: 'none',
             height: '4px',
             backgroundColor: '#1a1a1a',
@@ -115,7 +140,8 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
     loudnessEnabled,
     setLoudnessEnabled,
     webAudioSupported,
-    currentTrack
+    currentTrack,
+    isListenerMode
   } = usePlayer();
   // Browsers never expose a YouTube iframe's audio to Web Audio, so EQ/pre-amp/loudness
   // only shape direct audio sources. Say so instead of pretending the DSP is active.
@@ -145,8 +171,15 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
         flexDirection: 'column',
         animation: 'slideUpFade 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
         overflowY: 'auto',
-        color: '#fff'
+        overflowX: 'hidden',
+        color: '#fff',
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+        overscrollBehavior: 'contain'
       }}
+      data-no-swipe=""
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
     >
       {/* CSS for custom sliders */}
       <style>{`
@@ -171,8 +204,8 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
       `}</style>
 
       {/* Top Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 24px', backgroundColor: '#050505', position: 'sticky', top: 0, zIndex: 10 }}>
-        <button onClick={onClose} style={{ color: 'var(--text-secondary)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#050505', position: 'sticky', top: 0, zIndex: 10 }}>
+        <button type="button" aria-label="Back" onClick={onClose} style={{ ...TAP, color: 'var(--text-secondary)' }}>
           <ArrowLeft size={24} strokeWidth={2} />
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -183,12 +216,12 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
               : webAudioSupported ? 'Audio DSP Active' : 'Direct Audio'}
           </span>
         </div>
-        <button onClick={onClose} style={{ color: 'var(--text-secondary)' }}>
+        <button type="button" aria-label="Done" onClick={onClose} style={{ ...TAP, color: 'var(--text-secondary)' }}>
           <CheckCircle2 size={24} strokeWidth={1.5} />
         </button>
       </div>
 
-      <div style={{ padding: '24px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '16px', flex: 1, display: 'flex', flexDirection: 'column' }}>
         
         {/* Equalizer Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
@@ -196,35 +229,43 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
             <Settings2 size={24} color="var(--text-secondary)" />
             <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-secondary)' }}>Equalizer</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <Headphones size={20} color="var(--text-muted)" />
-            <RotateCw size={18} color="var(--text-muted)" onClick={() => handlePresetSelect('Custom')} />
-            <Switch checked={eqEnabled} onChange={() => setEqEnabled(!eqEnabled)} />
+            <button type="button" aria-label="Reset equalizer" style={TAP} onClick={() => handlePresetSelect('Custom')}>
+              <RotateCw size={18} color="var(--text-muted)" />
+            </button>
+            <Switch label="Equalizer" checked={eqEnabled} onChange={() => setEqEnabled(!eqEnabled)} />
           </div>
         </div>
 
         {/* EQ Sliders */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '280px', marginBottom: '24px', opacity: eqEnabled ? 1 : 0.5, pointerEvents: eqEnabled ? 'auto' : 'none', transition: 'opacity 0.3s' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px', minHeight: '280px', marginBottom: '24px', opacity: eqEnabled ? 1 : 0.5, pointerEvents: eqEnabled ? 'auto' : 'none', transition: 'opacity 0.3s' }}>
           {eqGains.map((gain, i) => (
-            <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', gap: '12px' }}>
+            <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <ChevronUp size={20} color="var(--text-muted)" />
-              <div style={{ position: 'relative', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ position: 'relative', width: '40px', height: '160px', flexShrink: 0, touchAction: 'none' }}>
                 <input
                   type="range"
                   min="-12"
                   max="12"
                   step="1"
                   value={gain}
+                  aria-label={BANDS[i] + ' gain'}
                   onChange={(e) => handleSliderChange(i, parseInt(e.target.value))}
                   style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: '50%',
                     appearance: 'none',
                     width: '160px',
-                    height: '4px',
-                    backgroundColor: '#1a1a1a',
-                    transform: 'rotate(270deg)',
+                    height: '24px',
+                    background: 'linear-gradient(#1a1a1a, #1a1a1a) center / 100% 4px no-repeat',
+                    transform: 'translate(-50%, -50%) rotate(270deg)',
+                    transformOrigin: 'center',
                     borderRadius: '2px',
                     outline: 'none',
-                    margin: 0
+                    margin: 0,
+                    touchAction: 'none'
                   }}
                   className="eq-slider-vertical"
                 />
@@ -291,8 +332,10 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
           hasReset={false}
           rightLabel={
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <RotateCw size={16} color="var(--text-muted)" style={{ cursor: 'pointer' }} onClick={() => setPreAmp(0)} />
-              <Switch checked={loudnessEnabled} onChange={() => setLoudnessEnabled(!loudnessEnabled)} />
+              <button type="button" aria-label="Reset pre-amp" style={TAP} onClick={() => setPreAmp(0)}>
+                <RotateCw size={16} color="var(--text-muted)" />
+              </button>
+              <Switch label="Loudness enhancer" checked={loudnessEnabled} onChange={() => setLoudnessEnabled(!loudnessEnabled)} />
             </div>
           }
         />
@@ -317,7 +360,9 @@ export const EqualizerPanel: React.FC<EqualizerPanelProps> = ({ onClose }) => {
           value={playbackRate}
           min={0.5} max={2} step={0.05}
           onChange={setPlaybackRate}
-          rightLabel="Pitch"
+          rightLabel={isListenerMode ? 'Host controls playback' : 'Pitch'}
+          disabled={isListenerMode}
+          onDisabledTap={() => showToast('The room host controls playback', 'info')}
         />
 
         <RangeSliderRow 

@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { showToast } from '../ui/Toast';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { Play, Pause, SkipBack, SkipForward } from 'lucide-react';
@@ -6,8 +7,37 @@ import { Artwork } from '../ui/Artwork';
 import { FullPlayer } from './FullPlayer';
 
 export const MiniPlayer = () => {
-  const { currentTrack, isPlaying, togglePlay, next, previous, currentTime, duration } = usePlayer();
+  const { currentTrack, isPlaying, togglePlay, next, previous, currentTime, duration, isListenerMode } = usePlayer();
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
+  const hostToast = () => showToast('The room host controls playback', 'info');
+
+  // Android Back closes the full player: push a history entry on open, close on popstate.
+  const openFullPlayer = useCallback(() => {
+    setIsFullPlayerOpen(prev => {
+      if (!prev && window.history.state?.ogOverlay !== 'player') {
+        window.history.pushState({ ...(window.history.state || {}), ogOverlay: 'player' }, '');
+      }
+      return true;
+    });
+  }, []);
+
+  // skipHistory: caller is about to navigate (replacing the overlay entry), so don't go back.
+  const closeFullPlayer = useCallback((skipHistory?: boolean) => {
+    if (!skipHistory && window.history.state?.ogOverlay === 'player') {
+      window.history.back(); // popstate handler below will close it
+      return;
+    }
+    setIsFullPlayerOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isFullPlayerOpen) return;
+    const onPop = () => {
+      if (window.history.state?.ogOverlay !== 'player') setIsFullPlayerOpen(false);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [isFullPlayerOpen]);
   const touchStartY = useRef<number | null>(null);
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -29,7 +59,7 @@ export const MiniPlayer = () => {
     const diff = touchStartY.current - touchEndY;
     // Swipe UP opens FullPlayer
     if (diff > 40) {
-      setIsFullPlayerOpen(true);
+      openFullPlayer();
     }
     touchStartY.current = null;
   };
@@ -38,7 +68,7 @@ export const MiniPlayer = () => {
     <>
       <div
         className="glass-card hover-lift"
-        onClick={() => setIsFullPlayerOpen(true)}
+        onClick={openFullPlayer}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         role="region"
@@ -64,7 +94,7 @@ export const MiniPlayer = () => {
         }}
       >
         {/* Sleek Top Track Progress Bar */}
-        <div 
+        <div
           style={{
             position: 'absolute',
             top: 0,
@@ -75,24 +105,24 @@ export const MiniPlayer = () => {
             pointerEvents: 'none',
           }}
         >
-          <div 
+          <div
             style={{
               height: '100%',
               width: `${progress}%`,
               backgroundColor: 'var(--brand-red, #ff1616)',
               boxShadow: '0 0 10px rgba(255, 22, 22, 0.9)',
               transition: 'width 0.2s linear',
-            }} 
+            }}
           />
         </div>
 
         {/* Track Artwork & Info */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-          <div 
-            style={{ 
-              position: 'relative', 
-              width: '46px', 
-              height: '46px', 
+          <div
+            style={{
+              position: 'relative',
+              width: '46px',
+              height: '46px',
               borderRadius: '10px',
               overflow: 'hidden',
               flexShrink: 0,
@@ -100,10 +130,10 @@ export const MiniPlayer = () => {
             }}
           >
             <Artwork src={currentTrack.coverUrl} alt={currentTrack.title} size="100%" radius="md" />
-            
+
             {/* Playing visualizer indicator */}
             {isPlaying && (
-              <div 
+              <div
                 style={{
                   position: 'absolute',
                   inset: 0,
@@ -115,7 +145,7 @@ export const MiniPlayer = () => {
                 }}
               >
                 {[6, 12, 8, 14].map((h, i) => (
-                  <span 
+                  <span
                     key={i}
                     style={{
                       width: '2.5px',
@@ -130,21 +160,21 @@ export const MiniPlayer = () => {
           </div>
 
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
-            <div 
-              className="line-clamp-1" 
-              style={{ 
-                fontWeight: 700, 
-                color: 'var(--text-primary)', 
+            <div
+              className="line-clamp-1"
+              style={{
+                fontWeight: 700,
+                color: 'var(--text-primary)',
                 fontSize: '13px',
                 letterSpacing: '-0.2px',
               }}
             >
               {currentTrack.title}
             </div>
-            <div 
-              className="line-clamp-1" 
-              style={{ 
-                color: 'rgba(255, 255, 255, 0.6)', 
+            <div
+              className="line-clamp-1"
+              style={{
+                color: 'rgba(255, 255, 255, 0.6)',
                 fontSize: '11px',
                 fontWeight: 500,
               }}
@@ -155,36 +185,44 @@ export const MiniPlayer = () => {
         </div>
 
         {/* Action Controls */}
-        <div 
-          style={{ display: 'flex', alignItems: 'center', gap: '4px' }} 
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: '2px' }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button 
+          {isListenerMode && (
+            <span style={{ fontSize: '9px', fontWeight: 700, color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '2px 6px', borderRadius: '999px', whiteSpace: 'nowrap', marginRight: '2px' }}>
+              Host controls playback
+            </span>
+          )}
+          <button
             type="button"
             aria-label="Previous Track"
-            onClick={(e) => { e.stopPropagation(); previous(); }} 
-            style={{ 
-              color: 'rgba(255, 255, 255, 0.7)', 
+            aria-disabled={isListenerMode || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); previous(); }}
+            style={{
+              color: 'rgba(255, 255, 255, 0.7)',
               background: 'transparent',
               border: 'none',
-              padding: '8px', 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              minWidth: '38px', 
-              minHeight: '38px',
-              cursor: 'pointer',
+              padding: '8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: '44px',
+              minHeight: '44px',
+              opacity: isListenerMode ? 0.4 : 1,
+              cursor: isListenerMode ? 'not-allowed' : 'pointer',
               borderRadius: '50%',
             }}
           >
             <SkipBack size={18} fill="currentColor" />
           </button>
 
-          <button 
+          <button
             type="button"
             aria-label={isPlaying ? "Pause Track" : "Play Track"}
-            onClick={(e) => { e.stopPropagation(); togglePlay(); }} 
-            style={{ 
+            aria-disabled={isListenerMode || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); togglePlay(); }}
+            style={{
               color: '#ffffff',
               backgroundColor: 'var(--brand-red, #ff1616)',
               border: 'none',
@@ -198,6 +236,7 @@ export const MiniPlayer = () => {
               cursor: 'pointer',
               transition: 'all 0.2s ease',
               flexShrink: 0,
+              opacity: isListenerMode ? 0.4 : 1,
             }}
           >
             {isPlaying ? (
@@ -207,21 +246,23 @@ export const MiniPlayer = () => {
             )}
           </button>
 
-          <button 
+          <button
             type="button"
             aria-label="Next Track"
-            onClick={(e) => { e.stopPropagation(); next(); }} 
-            style={{ 
-              color: 'rgba(255, 255, 255, 0.7)', 
+            aria-disabled={isListenerMode || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); next(); }}
+            style={{
+              color: 'rgba(255, 255, 255, 0.7)',
               background: 'transparent',
               border: 'none',
-              padding: '8px', 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              minWidth: '38px', 
-              minHeight: '38px',
-              cursor: 'pointer',
+              padding: '8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: '44px',
+              minHeight: '44px',
+              opacity: isListenerMode ? 0.4 : 1,
+              cursor: isListenerMode ? 'not-allowed' : 'pointer',
               borderRadius: '50%',
             }}
           >
@@ -229,9 +270,9 @@ export const MiniPlayer = () => {
           </button>
         </div>
       </div>
-      
+
       {isFullPlayerOpen && (
-        <FullPlayer onClose={() => setIsFullPlayerOpen(false)} />
+        <FullPlayer onClose={closeFullPlayer} />
       )}
     </>
   );

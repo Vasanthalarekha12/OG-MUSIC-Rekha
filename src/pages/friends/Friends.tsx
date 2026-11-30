@@ -26,6 +26,7 @@ import { usePlayer } from '../../contexts/PlayerContext';
 import { friendsService } from '../../services/friends/friendsService';
 import type { RoomInvitation, InvitationWorkflowState } from '../../types/friends';
 import { RoomChat } from '../../components/friends/RoomChat';
+import { showToast } from '../../components/ui/Toast';
 import './Friends.css';
 
 const formatDuration = (seconds: number) => {
@@ -1251,7 +1252,7 @@ export const Friends = () => {
                     type="button"
                     className="og-btn-primary"
                     style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-                    onClick={() => respondToFriendRequest(req, true).catch(err => alert(err?.message || 'Failed to accept'))}
+                    onClick={() => respondToFriendRequest(req, true).catch(err => showToast(err?.message || 'Failed to accept', 'error'))}
                   >
                     <Check size={16} /> Accept
                   </button>

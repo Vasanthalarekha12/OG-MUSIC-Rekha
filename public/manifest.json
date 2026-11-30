@@ -1,11 +1,10 @@
 {
   "name": "OG MUSIC",
   "short_name": "OG MUSIC",
-  "description": "Cinematic Sound System — Listen Together & High Fidelity Music",
+  "description": "Full songs, playlists and listen-together rooms with friends.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#050505",
   "theme_color": "#0a0a0a",
   "categories": [
@@ -38,5 +37,6 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "id": "/"
 }

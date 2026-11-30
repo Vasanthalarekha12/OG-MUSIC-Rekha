@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { showToast } from '../ui/Toast';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { usePlayer } from '../../contexts/PlayerContext';
@@ -13,18 +14,21 @@ import { TrackContextMenu } from '../music/TrackContextMenu';
 import { downloadService } from '../../services/download/downloadService';
 
 interface FullPlayerProps {
-  onClose: () => void;
+  /** skipHistory=true when the caller is about to navigate and replace the overlay history entry */
+  onClose: (skipHistory?: boolean) => void;
 }
+
+const HOST_MSG = 'The room host controls playback';
 
 export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const navigate = useNavigate();
-  const { 
-    currentTrack, 
-    isPlaying, 
-    togglePlay, 
+  const {
+    currentTrack,
+    isPlaying,
+    togglePlay,
     pause,
-    next, 
-    previous, 
+    next,
+    previous,
     currentTime,
     duration,
     queueIndex,
@@ -34,15 +38,25 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
     repeatMode,
     toggleRepeat,
     loading,
-    error
+    error,
+    isListenerMode
   } = usePlayer();
+  const hostToast = () => showToast(HOST_MSG, 'info');
+  const guard = (fn: () => void) => () => { if (isListenerMode) { hostToast(); return; } fn(); };
+  const lockStyle: React.CSSProperties = isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {};
+
+  const [isShortScreen, setIsShortScreen] = useState(() => typeof window !== 'undefined' && window.innerHeight < 700);
+  useEffect(() => {
+    const onResize = () => setIsShortScreen(window.innerHeight < 700);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const { isFavorite, toggleFavorite } = useLibrary();
 
   const [showQueue, setShowQueue] = useState(false);
   const [showEQ, setShowEQ] = useState(false);
-  const [touchStartY, setTouchStartY] = useState<number | null>(null);
-  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
@@ -67,36 +81,46 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
     setTimeout(() => setDownloadMsg(null), 3500);
   };
 
+  // Swipe gestures live on the artwork only; nested controls (waveform, sliders, panels) never trigger them.
+  const isNoSwipeTarget = (target: EventTarget | null) =>
+    target instanceof Element && !!target.closest('input,button,[data-no-swipe]');
+
   const handleTouchStart = (e: React.TouchEvent) => {
-    setTouchStartY(e.touches[0].clientY);
-    setTouchStartX(e.touches[0].clientX);
+    if (showQueue || showEQ || isNoSwipeTarget(e.target)) {
+      touchStart.current = null;
+      return;
+    }
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartY === null || touchStartX === null) return;
-    
-    const touchEndY = e.changedTouches[0].clientY;
-    const touchEndX = e.changedTouches[0].clientX;
-    const yDiff = touchEndY - touchStartY;
-    const xDiff = touchEndX - touchStartX;
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start || showQueue || showEQ) return;
 
-    // Prevent scrolling or false triggers
+    const xDiff = e.changedTouches[0].clientX - start.x;
+    const yDiff = e.changedTouches[0].clientY - start.y;
+
     if (Math.abs(xDiff) > Math.abs(yDiff) && Math.abs(xDiff) > 50) {
+      if (isListenerMode) { hostToast(); return; }
       if (xDiff > 0) previous(); // Swipe Right -> Previous
       else next(); // Swipe Left -> Next
-    } else if (Math.abs(yDiff) > Math.abs(xDiff) && yDiff > 50) {
+    } else if (Math.abs(yDiff) > Math.abs(xDiff) && yDiff > 60) {
       onClose(); // Swipe Down -> Close
     }
-
-    setTouchStartY(null);
-    setTouchStartX(null);
   };
 
   const handleVideoClick = () => {
     if (!currentTrack) return;
+    if (isListenerMode) {
+      showToast('Video is unavailable while listening together. The host controls playback.', 'info');
+      return;
+    }
     const targetTimestamp = Math.max(0, Math.floor(currentTime));
     pause(); // Pause audio so both don't play simultaneously
-    onClose();
+    // Replace the player's history entry instead of going back (avoids back/navigate race).
+    const replace = window.history.state?.ogOverlay === 'player';
+    onClose(true);
 
     const targetYtId = (currentTrack.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(currentTrack.youtubeId))
       ? currentTrack.youtubeId
@@ -104,11 +128,13 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
     if (targetYtId) {
       navigate(`/youtube?v=${encodeURIComponent(targetYtId)}&t=${targetTimestamp}`, {
-        state: { video: { ...currentTrack, youtubeId: targetYtId }, timestamp: targetTimestamp }
+        state: { video: { ...currentTrack, youtubeId: targetYtId }, timestamp: targetTimestamp },
+        replace
       });
     } else {
       navigate(`/youtube?q=${encodeURIComponent(currentTrack.title + ' ' + currentTrack.artistName)}&trackId=${encodeURIComponent(currentTrack.id)}&t=${targetTimestamp}`, {
-        state: { track: currentTrack, timestamp: targetTimestamp }
+        state: { track: currentTrack, timestamp: targetTimestamp },
+        replace
       });
     }
   };
@@ -116,9 +142,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   if (!currentTrack) return null;
 
   const playerContent = (
-    <div 
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
+    <div
       style={{
         position: 'fixed',
         inset: 0,
@@ -129,12 +153,12 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         animation: 'slideUpFade 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
         height: '100dvh',
         paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
+        // bottom safe-area inset is applied by .fullplayer-controls-section in index.css
         overflow: 'hidden'
       }}
     >
       {/* Immersive Background */}
-      <div 
+      <div
         style={{
           position: 'absolute',
           inset: 0,
@@ -152,42 +176,42 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
       <MusicParticles />
 
       {/* Mobile Swipe Dismiss Handle */}
-      <div 
-        onClick={onClose}
-        style={{ 
-          display: 'flex', 
-          justifyContent: 'center', 
-          alignItems: 'center', 
-          padding: '10px 0 2px', 
+      <div
+        onClick={() => onClose()}
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: '10px 0 2px',
           cursor: 'pointer',
           zIndex: 30,
         }}
       >
-        <div 
-          style={{ 
-            width: '42px', 
-            height: '4.5px', 
-            borderRadius: '4px', 
-            backgroundColor: 'rgba(255, 255, 255, 0.35)' 
-          }} 
+        <div
+          style={{
+            width: '42px',
+            height: '4.5px',
+            borderRadius: '4px',
+            backgroundColor: 'rgba(255, 255, 255, 0.35)'
+          }}
         />
       </div>
 
       {/* Top Bar */}
-      <header style={{ 
-        display: 'flex', 
-        alignItems: 'center', 
-        justifyContent: 'space-between', 
-        padding: '8px 20px', 
-        zIndex: 20, 
+      <header style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '8px 20px',
+        zIndex: 20,
         flexShrink: 0,
         minHeight: '48px'
       }}>
-        <button 
-          onClick={onClose} 
-          aria-label="Minimize player" 
-          className="hover-lift" 
-          style={{ color: '#fff', minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}
+        <button
+          onClick={() => onClose()}
+          aria-label="Minimize player"
+          className="hover-lift"
+          style={{ color: '#fff', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}
         >
           <X size={26} strokeWidth={1.75} />
         </button>
@@ -207,12 +231,16 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
       {/* Responsive Content Body */}
       <div className="fullplayer-content">
         {/* Artwork Section */}
-        <div className="fullplayer-artwork-section">
-          <div 
+        <div
+          className="fullplayer-artwork-section"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
+          <div
             className="fullplayer-artwork-box"
-            style={{ 
-              width: '100%', 
-              maxWidth: '380px',
+            style={{
+              width: '100%',
+              maxWidth: isShortScreen ? 'max(160px, min(380px, calc(100dvh - 430px)))' : '380px',
               aspectRatio: '1/1',
               boxShadow: `0 24px 50px rgba(0, 0, 0, 0.8), 0 8px 30px rgba(220, 38, 38, ${isPlaying ? 0.3 : 0})`,
               transform: isPlaying ? 'scale(1)' : 'scale(0.96)',
@@ -238,8 +266,15 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
         {/* Controls Section */}
         <div className="fullplayer-controls-section">
-          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            
+          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: isShortScreen ? '8px' : '14px' }}>
+            {isListenerMode && (
+              <div style={{ display: 'flex', justifyContent: 'center' }}>
+                <span role="status" style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.4px', color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '4px 10px', borderRadius: '999px' }}>
+                  Host controls playback
+                </span>
+              </div>
+            )}
+
             {/* Error Message if any */}
             {error && (
               <div style={{ fontSize: '12px', color: '#ff4d4d', backgroundColor: 'rgba(255, 77, 77, 0.1)', padding: '6px 12px', borderRadius: '8px', textAlign: 'center' }}>
@@ -257,17 +292,17 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                   {currentTrack.artistName}
                 </h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px' }}>
-                  <span 
-                    style={{ 
-                      fontSize: '9px', 
-                      fontWeight: 800, 
-                      letterSpacing: '0.8px', 
-                      textTransform: 'uppercase', 
-                      backgroundColor: 'rgba(255, 22, 22, 0.18)', 
-                      color: 'var(--brand-red, #ff1616)', 
-                      border: '1px solid rgba(255, 22, 22, 0.35)', 
-                      padding: '2px 6px', 
-                      borderRadius: '4px' 
+                  <span
+                    style={{
+                      fontSize: '9px',
+                      fontWeight: 800,
+                      letterSpacing: '0.8px',
+                      textTransform: 'uppercase',
+                      backgroundColor: 'rgba(255, 22, 22, 0.18)',
+                      color: 'var(--brand-red, #ff1616)',
+                      border: '1px solid rgba(255, 22, 22, 0.35)',
+                      padding: '2px 6px',
+                      borderRadius: '4px'
                     }}
                   >
                     {currentTrack.sourceType === 'youtube' ? 'FULL SONG' : (currentTrack.isPreview || /apple\.com|mzstatic/.test(currentTrack.audioUrl || '')) ? 'PREVIEW' : 'OG MASTER'}
@@ -281,11 +316,11 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                   </span>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => toggleFavorite(currentTrack)}
                 aria-label={isFavorite(currentTrack.id) ? "Remove from favorites" : "Add to favorites"}
-                style={{ 
-                  color: isFavorite(currentTrack.id) ? 'var(--brand-red)' : '#fff', 
+                style={{
+                  color: isFavorite(currentTrack.id) ? 'var(--brand-red)' : '#fff',
                   minWidth: '44px',
                   minHeight: '44px',
                   display: 'flex',
@@ -310,33 +345,38 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             </div>
 
             {/* Main Transport Controls */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '24px' }}>
-              <button 
-                onClick={toggleShuffle} 
-                className="hover-lift" 
-                aria-label="Shuffle" 
-                style={{ color: isShuffle ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: isShortScreen ? '12px' : '24px' }}>
+              <button
+                onClick={guard(toggleShuffle)}
+                className="hover-lift"
+                aria-label="Shuffle"
+                aria-pressed={isShuffle}
+                aria-disabled={isListenerMode || undefined}
+                style={{ color: isShuffle ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 <Shuffle size={20} strokeWidth={1.75} />
               </button>
 
-              <button 
-                aria-label="Previous track" 
-                className="hover-lift" 
-                onClick={previous} 
-                style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              <button
+                aria-label="Previous track"
+                className="hover-lift"
+                onClick={guard(previous)}
+                aria-disabled={isListenerMode || undefined}
+                style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 <SkipBack size={32} strokeWidth={1.5} />
               </button>
-              
-              <button 
+
+              <button
                 aria-label={isPlaying ? "Pause" : "Play"}
-                onClick={togglePlay} 
-                style={{ 
-                  width: '64px', 
-                  height: '64px', 
-                  borderRadius: '50%', 
-                  backgroundColor: 'var(--brand-red)', 
+                onClick={guard(togglePlay)}
+                aria-disabled={isListenerMode || undefined}
+                style={{
+                  ...lockStyle,
+                  width: '64px',
+                  height: '64px',
+                  borderRadius: '50%',
+                  backgroundColor: 'var(--brand-red)',
                   color: '#fff',
                   display: 'flex',
                   alignItems: 'center',
@@ -348,43 +388,47 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               >
                 {isPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" style={{ marginLeft: '4px' }} />}
               </button>
-              
-              <button 
-                aria-label="Next track" 
-                className="hover-lift" 
-                onClick={next} 
-                style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+
+              <button
+                aria-label="Next track"
+                className="hover-lift"
+                onClick={guard(next)}
+                aria-disabled={isListenerMode || undefined}
+                style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 <SkipForward size={32} strokeWidth={1.5} />
               </button>
 
-              <button 
-                onClick={toggleRepeat} 
-                className="hover-lift" 
-                aria-label={`Repeat ${repeatMode}`} 
-                style={{ color: repeatMode !== 'off' ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              <button
+                onClick={guard(toggleRepeat)}
+                className="hover-lift"
+                aria-label={`Repeat ${repeatMode}`}
+                aria-disabled={isListenerMode || undefined}
+                style={{ color: repeatMode !== 'off' ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 {repeatMode === 'one' ? <Repeat1 size={20} strokeWidth={1.75} /> : <Repeat size={20} strokeWidth={1.75} />}
               </button>
             </div>
 
             {/* Secondary Controls: Video, Download, EQ, Queue */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: isShortScreen ? '0' : '6px', flexWrap: 'wrap', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button 
+                <button
                   onClick={handleVideoClick}
                   className="hover-lift"
                   aria-label="Watch video on YouTube"
-                  style={{ 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    color: '#fff', 
-                    backgroundColor: 'rgba(255,255,255,0.12)', 
-                    borderRadius: '24px', 
-                    fontSize: '12px', 
-                    fontWeight: 700, 
-                    padding: '6px 14px', 
+                  aria-disabled={isListenerMode || undefined}
+                  style={{
+                    ...lockStyle,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    color: '#fff',
+                    backgroundColor: 'rgba(255,255,255,0.12)',
+                    borderRadius: '24px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    padding: '6px 14px',
                     minHeight: '36px',
                     border: '1px solid rgba(255,255,255,0.1)'
                   }}
@@ -393,48 +437,50 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                   Video
                 </button>
 
-                {/* Download Button */}
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  disabled={isDownloading}
-                  title={downloadStatus.canDownload ? 'Download high-quality audio file' : (downloadStatus.reason || 'Protected streaming track')}
-                  className="hover-lift"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    color: downloadStatus.canDownload ? '#fff' : 'rgba(255, 255, 255, 0.75)',
-                    backgroundColor: downloadStatus.canDownload ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)',
-                    borderRadius: '24px',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    padding: '6px 14px',
-                    minHeight: '36px',
-                    border: downloadStatus.canDownload ? '1px solid rgba(220, 38, 38, 0.4)' : '1px solid rgba(255,255,255,0.08)',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s ease',
-                  }}
-                >
-                  {isDownloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-                  <span>{downloadMsg || (downloadStatus.canDownload ? 'Download' : 'Streaming Only')}</span>
-                </button>
+                {/* Download Button: only rendered when the track can genuinely be downloaded */}
+                {downloadStatus.canDownload && (
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    disabled={isDownloading}
+                    title="Download audio file"
+                    className="hover-lift"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      color: '#fff',
+                      backgroundColor: 'rgba(255,255,255,0.12)',
+                      borderRadius: '24px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      padding: '6px 14px',
+                      minHeight: '36px',
+                      border: '1px solid rgba(220, 38, 38, 0.4)',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                    }}
+                  >
+                    {isDownloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                    <span>{downloadMsg || 'Download'}</span>
+                  </button>
+                )}
               </div>
-              
+
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button 
-                  onClick={() => setShowEQ(true)} 
-                  className="hover-lift" 
-                  aria-label="Equalizer" 
-                  style={{ color: showEQ ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                <button
+                  onClick={() => setShowEQ(true)}
+                  className="hover-lift"
+                  aria-label="Equalizer"
+                  style={{ color: showEQ ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Settings2 size={20} strokeWidth={1.75} />
                 </button>
-                <button 
-                  onClick={() => setShowQueue(true)} 
-                  className="hover-lift" 
-                  aria-label="Queue" 
-                  style={{ color: showQueue ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                <button
+                  onClick={() => setShowQueue(true)}
+                  className="hover-lift"
+                  aria-label="Queue"
+                  style={{ color: showQueue ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Layers size={20} strokeWidth={1.75} />
                 </button>

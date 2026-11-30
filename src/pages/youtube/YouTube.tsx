@@ -11,9 +11,19 @@ import ReactYouTube from 'react-youtube';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { useLibrary } from '../../contexts/LibraryContext';
 import { fullTrackResolver } from '../../services/audio/fullTrackResolver';
+import { showToast } from '../../components/ui/Toast';
 import './YouTube.css';
 
 const isValidYouTubeId = (id: string | null): boolean => Boolean(id && /^[a-zA-Z0-9_-]{11}$/.test(id));
+
+const decodeEntities = (s: string | undefined | null): string => {
+  if (!s) return '';
+  try {
+    return new DOMParser().parseFromString(s, 'text/html').documentElement.textContent || s;
+  } catch {
+    return s;
+  }
+};
 
 export const YouTubePage = () => {
   const [query, setQuery] = useState('');
@@ -21,7 +31,14 @@ export const YouTubePage = () => {
   const [isResolving, setIsResolving] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   
-  const { currentTrack, pause, play } = usePlayer();
+  const { currentTrack, pause, play, seek, isListenerMode } = usePlayer();
+  const pauseRef = useRef(pause);
+  pauseRef.current = pause;
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const trendingDataRef = useRef<Song[]>([]);
+  const searchDataRef = useRef<Song[]>([]);
+  const locationStateRef = useRef<any>(null);
   const { isFavorite, toggleFavorite } = useLibrary();
   const trending = useYouTubeTrending('IN', 24);
   const searchResults = useYouTubeSearch(submittedQuery, 24);
@@ -30,6 +47,10 @@ export const YouTubePage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   
+  trendingDataRef.current = trending.data;
+  searchDataRef.current = searchResults.data;
+  locationStateRef.current = location.state;
+
   const videoId = searchParams.get('v');
   const queryParam = searchParams.get('q');
   const rawTime = searchParams.get('t') || (location.state?.timestamp != null ? String(location.state.timestamp) : '0');
@@ -103,15 +124,17 @@ export const YouTubePage = () => {
     let isCancelled = false;
     hasSoughtRef.current = false;
     if (videoId && isValidYouTubeId(videoId)) {
-      pause(); // Ensure background audio engine pauses so video audio is exclusive
-      if (location.state?.video) {
-        setActiveVideo(location.state.video);
-      } else if (location.state?.track) {
-        setActiveVideo(location.state.track);
-      } else if (currentTrack?.youtubeId === videoId || currentTrack?.id === videoId) {
-        setActiveVideo(currentTrack);
+      pauseRef.current(); // Ensure background audio engine pauses so video audio is exclusive (once per video)
+      const state = locationStateRef.current;
+      const ct = currentTrackRef.current;
+      if (state?.video) {
+        setActiveVideo(state.video);
+      } else if (state?.track) {
+        setActiveVideo(state.track);
+      } else if (ct && (ct.youtubeId === videoId || ct.id === videoId)) {
+        setActiveVideo(ct);
       } else {
-        const found = trending.data.find(v => v.id === videoId) || searchResults.data.find(v => v.id === videoId);
+        const found = trendingDataRef.current.find(v => v.id === videoId) || searchDataRef.current.find(v => v.id === videoId);
         if (found) {
           setActiveVideo(found);
         } else {
@@ -126,30 +149,59 @@ export const YouTubePage = () => {
       setActiveVideo(null);
     }
     return () => { isCancelled = true; };
-  }, [videoId, location.state, currentTrack, trending.data, searchResults.data, pause]);
+  }, [videoId]);
 
   const handleVideoClick = (video: Song) => {
     pause();
     setActiveVideo(video);
     navigate(`/youtube?v=${video.id}`, { state: { video } });
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof document !== 'undefined') {
+      document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  const handleShare = () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        navigator.clipboard.writeText(window.location.href);
-        setCopiedLink(true);
-        setTimeout(() => setCopiedLink(false), 2000);
+  const handleShare = async () => {
+    const url = window.location.href;
+    const title = decodeEntities(activeVideo?.title) || 'YouTube';
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, url });
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') showToast('Could not share this video', 'error');
       }
-    } catch (e) {}
+      return;
+    }
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+      showToast('Link copied to clipboard', 'success');
+    } catch {
+      showToast('Could not copy the link', 'error');
+    }
   };
 
   const handleSwitchToAudio = () => {
     if (!activeVideo) return;
-    play(activeVideo);
+    if (isListenerMode) {
+      showToast('The room host controls playback', 'info');
+      return;
+    }
+    let t = 0;
+    try {
+      const cur = ytPlayerRef.current?.getCurrentTime?.();
+      if (typeof cur === 'number' && isFinite(cur)) t = cur;
+      ytPlayerRef.current?.pauseVideo?.();
+    } catch {}
+    const track: Song = { ...activeVideo, sourceType: 'youtube', youtubeId: activeVideo.youtubeId || activeVideo.id } as Song;
+    navigate('/youtube', { replace: true });
+    play(track);
+    if (t > 1) {
+      setTimeout(() => {
+        try { seek(t); } catch {}
+      }, 1200);
+    }
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -161,7 +213,7 @@ export const YouTubePage = () => {
     }
   };
 
-  if (!YOUTUBE_API_KEY) {
+  if (!YOUTUBE_API_KEY && !videoId) {
     return (
       <div style={{ paddingBottom: '32px' }}>
         <div style={{ marginBottom: '32px' }}>
@@ -227,7 +279,7 @@ export const YouTubePage = () => {
             </div>
           </div>
           <div>
-            <h3 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-base)', fontWeight: 700, margin: '0 0 4px 0', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} dangerouslySetInnerHTML={{ __html: video.title }} />
+            <h3 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-base)', fontWeight: 700, margin: '0 0 4px 0', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{decodeEntities(video.title)}</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
               {video.artistName}
             </p>
@@ -270,7 +322,7 @@ export const YouTubePage = () => {
                 backgroundColor: 'var(--surface, #141418)',
                 border: `1px solid ${query ? 'var(--brand-red, #dc2626)' : 'var(--border, rgba(255,255,255,0.08))'}`,
                 color: 'var(--text-primary, #fff)',
-                fontSize: '0.95rem',
+                fontSize: '16px',
                 outline: 'none',
                 transition: 'all 0.2s ease',
                 boxSizing: 'border-box',
@@ -325,7 +377,7 @@ export const YouTubePage = () => {
             {/* Video Details Card */}
             {activeVideo && (
               <div className="youtube-details-card">
-                <h1 className="youtube-details-title" dangerouslySetInnerHTML={{ __html: activeVideo.title }} />
+                <h1 className="youtube-details-title">{decodeEntities(activeVideo.title)}</h1>
                 
                 <div className="youtube-channel-row">
                   <div className="youtube-channel-info">
@@ -408,7 +460,7 @@ export const YouTubePage = () => {
                     </div>
                   </div>
                   <div className="youtube-upnext-content">
-                    <h3 className="youtube-upnext-item-title" dangerouslySetInnerHTML={{ __html: video.title }} />
+                    <h3 className="youtube-upnext-item-title">{decodeEntities(video.title)}</h3>
                     <p className="youtube-upnext-item-channel">{video.artistName}</p>
                   </div>
                 </div>
@@ -443,7 +495,7 @@ export const YouTubePage = () => {
             backgroundColor: 'var(--surface)',
             border: `1px solid ${query ? 'var(--brand-red)' : 'var(--border)'}`,
             color: 'var(--text-primary)',
-            fontSize: 'var(--text-lg)',
+            fontSize: '16px',
             outline: 'none',
             boxShadow: query ? '0 0 0 1px var(--brand-red)' : 'var(--shadow-md)',
             transition: 'all 0.2s ease',

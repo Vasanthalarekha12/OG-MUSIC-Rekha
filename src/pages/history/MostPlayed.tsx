@@ -11,6 +11,7 @@ export const MostPlayed = () => {
 
   return (
     <div style={{ paddingBottom: '32px' }}>
+      <style>{`@media (max-width: 479px) { .most-played-suffix { display: none; } }`}</style>
       <div style={{ marginBottom: '32px', display: 'flex', alignItems: 'center', gap: '16px' }}>
         <button 
           onClick={() => navigate('/playlists')}
@@ -37,15 +38,15 @@ export const MostPlayed = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {mostPlayedList.map((item, idx) => {
             return (
-              <div key={item.song.id} style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                <div style={{ width: '24px', textAlign: 'center', fontWeight: 700, color: 'var(--text-muted)' }}>
+              <div key={item.song.id} style={{ display: 'flex', alignItems: 'center', gap: 'clamp(6px, 2vw, 16px)' }}>
+                <div style={{ width: '24px', flexShrink: 0, textAlign: 'center', fontWeight: 700, color: 'var(--text-muted)' }}>
                   {idx + 1}
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <TrackRow song={item.song} />
                 </div>
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', width: '80px', textAlign: 'right', fontWeight: 600 }}>
-                  {item.count} plays
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', width: 'clamp(36px, 12vw, 80px)', flexShrink: 0, whiteSpace: 'nowrap', textAlign: 'right', fontWeight: 600 }} title={`${item.count} plays`}>
+                  {item.count}<span className="most-played-suffix"> plays</span>
                 </div>
               </div>
             );

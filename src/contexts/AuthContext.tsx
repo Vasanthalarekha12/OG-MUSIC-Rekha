@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../types';
 import { recommendationService } from '../services/recommendationService';
@@ -83,76 +83,87 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     });
 
-    // Safety timeout: ensure loading state resolves in maximum 2.5s even if network stalls
+    // Safety timeout: if auth state stalls, resolve loading after 2.5s, but only once the
+    // Google redirect check has settled (otherwise the login form flashes mid-redirect).
     const safetyTimer = setTimeout(() => {
+      if (isMounted) {
+        initialAuthFired = true;
+        finishLoadingIfReady();
+      }
+    }, 2500);
+    // Hard cap: never stay in loading for more than 8s
+    const hardTimer = setTimeout(() => {
       if (isMounted) {
         redirectResolved = true;
         initialAuthFired = true;
         setIsLoading(false);
       }
-    }, 2500);
+    }, 8000);
 
     return () => {
       isMounted = false;
       unsubscribe();
       clearTimeout(safetyTimer);
+      clearTimeout(hardTimer);
     };
   }, []);
 
-  const login = async (email: string, password: string): Promise<User> => {
+  const login = useCallback(async (email: string, password: string): Promise<User> => {
     const loggedUser = await authService.signIn(email, password);
     setUser(loggedUser);
     recommendationService.setUser(loggedUser.id);
     return loggedUser;
-  };
+  }, []);
 
-  const register = async (email: string, password: string, displayName?: string): Promise<User> => {
+  const register = useCallback(async (email: string, password: string, displayName?: string): Promise<User> => {
     const newUser = await authService.signUp(email, password, displayName);
     setUser(newUser);
     recommendationService.setUser(newUser.id);
     return newUser;
-  };
+  }, []);
 
-  const loginWithGoogle = async (): Promise<User> => {
+  const loginWithGoogle = useCallback(async (): Promise<User> => {
     const googleUser = await authService.signInWithGoogle();
     setUser(googleUser);
     recommendationService.setUser(googleUser.id);
     return googleUser;
-  };
+  }, []);
 
-  const logout = async (): Promise<void> => {
+  const logout = useCallback(async (): Promise<void> => {
     await authService.signOut();
     setUser(null);
     recommendationService.setUser(undefined);
-  };
+  }, []);
 
-  const resetPassword = async (email: string): Promise<void> => {
+  const resetPassword = useCallback(async (email: string): Promise<void> => {
     await authService.sendPasswordReset(email);
-  };
+  }, []);
 
-  const confirmPasswordReset = async (oobCode: string, newPassword: string): Promise<void> => {
+  const confirmPasswordReset = useCallback(async (oobCode: string, newPassword: string): Promise<void> => {
     await authService.confirmPasswordReset(oobCode, newPassword);
-  };
+  }, []);
 
-  const verifyResetCode = async (oobCode: string): Promise<string> => {
+  const verifyResetCode = useCallback(async (oobCode: string): Promise<string> => {
     return authService.verifyResetCode(oobCode);
-  };
+  }, []);
+
+  const value = useMemo<AuthContextType>(() => ({
+    user,
+    isLoading,
+    authError,
+    setAuthError,
+    isConfigured,
+    login,
+    register,
+    loginWithGoogle,
+    logout,
+    resetPassword,
+    confirmPasswordReset,
+    verifyResetCode
+  }), [user, isLoading, authError, isConfigured, login, register, loginWithGoogle, logout, resetPassword, confirmPasswordReset, verifyResetCode]);
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      isLoading,
-      authError,
-      setAuthError,
-      isConfigured,
-      login,
-      register,
-      loginWithGoogle,
-      logout,
-      resetPassword,
-      confirmPasswordReset,
-      verifyResetCode
-    }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

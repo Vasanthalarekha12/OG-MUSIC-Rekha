@@ -14,6 +14,10 @@ export const ArtistDetails = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { playList } = usePlayer();
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/artists');
+  };
   const [artist, setArtist] = useState<Artist | null>(null);
   const [artistTracks, setArtistTracks] = useState<Song[]>([]);
   const [artistAlbums, setArtistAlbums] = useState<Album[]>([]);
@@ -67,22 +71,22 @@ export const ArtistDetails = () => {
 
   return (
     <div style={{ paddingBottom: '32px' }}>
-      <div style={{ marginBottom: '32px', display: 'flex', gap: '24px', alignItems: 'center' }}>
+      <div style={{ marginBottom: '32px', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
         <button 
-          onClick={() => navigate('/artists')}
+          onClick={goBack}
           className="hover-lift"
-          style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
+          style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
         >
           <ArrowLeft size={20} />
         </button>
-        <div style={{ width: '160px', height: '160px', borderRadius: '50%', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ width: 'min(160px, 50vw)', aspectRatio: '1 / 1', borderRadius: '50%', overflow: 'hidden', flexShrink: 0, boxShadow: 'var(--shadow-lg)' }}>
           <Artwork src={artist.imageUrl} alt={artist.name} radius="full" fallbackType="artist" />
         </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0, wordBreak: 'break-word', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
           <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '8px' }}>ARTIST</span>
-          <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '16px', lineHeight: 1.1 }}>{artist.name}</h1>
+          <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '16px', lineHeight: 1.1 }}>{artist.name}</h1>
           
-          <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
             <button 
               onClick={handlePlayPopular}
               className="hover-lift"

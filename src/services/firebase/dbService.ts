@@ -89,12 +89,22 @@ export const userLibraryService = {
     });
     return counts;
   },
+  async getPlayCountSongs(userId: string): Promise<Record<string, Song>> {
+    if (!db) return {};
+    const snap = await getDocs(collection(db, 'users', userId, 'playCounts'));
+    const songs: Record<string, Song> = {};
+    snap.docs.forEach(d => {
+      const song = d.data().song as Song | undefined;
+      if (song && song.id) songs[d.id] = song;
+    });
+    return songs;
+  },
   async incrementPlayCount(userId: string, song: any): Promise<void> {
     if (!db) return;
     const ref = doc(db, 'users', userId, 'playCounts', song.id);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      await setDoc(ref, { count: (snap.data().count || 0) + 1, updatedAt: serverTimestamp() }, { merge: true });
+      await setDoc(ref, { count: (snap.data().count || 0) + 1, song, updatedAt: serverTimestamp() }, { merge: true });
     } else {
       await setDoc(ref, { count: 1, song, updatedAt: serverTimestamp() });
     }

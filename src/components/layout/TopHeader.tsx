@@ -38,10 +38,11 @@ export const TopHeader = ({ onMenuClick }: TopHeaderProps) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     
     debounceRef.current = window.setTimeout(() => {
+      const onSearch = location.pathname === '/search';
       if (val.trim()) {
-        navigate(`/search?q=${encodeURIComponent(val.trim())}`);
-      } else if (location.pathname === '/search') {
-        navigate(`/search`);
+        navigate(`/search?q=${encodeURIComponent(val.trim())}`, onSearch ? { replace: true } : undefined);
+      } else if (onSearch) {
+        navigate(`/search`, { replace: true });
       }
     }, 400);
   };

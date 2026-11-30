@@ -12,6 +12,7 @@ import { BottomNavigation } from './BottomNavigation';
 import { MiniPlayer } from '../player/MiniPlayer';
 import { TopHeader } from './TopHeader';
 import { JoinRequestToast } from '../friends/JoinRequestToast';
+import { ToastHost } from '../ui/Toast';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -30,7 +31,8 @@ export const AppShell = ({ children }: AppShellProps) => {
   return (
     <div style={{ 
       display: 'flex', 
-      height: '100vh', 
+      // dvh = visible viewport on mobile browsers (100vh hid the bottom nav under the URL bar)
+      height: '100dvh', 
       width: '100%',
       overflow: 'hidden',
       backgroundColor: 'var(--bg-primary)'
@@ -85,6 +87,7 @@ export const AppShell = ({ children }: AppShellProps) => {
 
         {/* Listen-together: host can admit friends from any page */}
         <JoinRequestToast />
+        <ToastHost />
       </div>
     </div>
   );

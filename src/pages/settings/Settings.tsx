@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Settings as SettingsIcon, Moon, Volume2, Shield, Grid, LogOut, Download, ArrowLeft, Headphones, Radio, User as UserIcon, LogIn, Trash2, CheckCircle2, Sparkles } from 'lucide-react';
+import { Settings as SettingsIcon, Moon, Volume2, Shield, Grid, LogOut, Download, ArrowLeft, Radio, User as UserIcon, LogIn, Trash2, CheckCircle2, Sparkles } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useSettings } from '../../contexts/SettingsContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -8,7 +8,7 @@ import { recommendationService } from '../../services/recommendationService';
 
 export const Settings: React.FC = () => {
   const { theme, setTheme } = useTheme();
-  const { videoQuality, setVideoQuality, gridDensity, setGridDensity, audioQuality, setAudioQuality, audioEnhancement, setAudioEnhancement } = useSettings();
+  const { videoQuality, setVideoQuality, gridDensity, setGridDensity, audioEnhancement, setAudioEnhancement } = useSettings();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -68,17 +68,7 @@ export const Settings: React.FC = () => {
     {
       title: 'Audio Engine',
       items: [
-        { 
-          icon: <Headphones size={20} />, 
-          label: 'Master Streaming Quality', 
-          value: audioQuality, 
-          onClick: () => {
-            const next = audioQuality === 'ULTRA HD' ? 'HD QUALITY' : audioQuality === 'HD QUALITY' ? 'STANDARD' : 'ULTRA HD';
-            setAudioQuality(next);
-            showFeedback(`Audio quality set to ${next}`);
-          } 
-        },
-        { 
+        {
           icon: <Radio size={20} />, 
           label: 'Acoustic Soundstage Enhancement', 
           value: audioEnhancement ? 'Active' : 'Bypassed', 
@@ -89,9 +79,9 @@ export const Settings: React.FC = () => {
         },
         { 
           icon: <Download size={20} />, 
-          label: 'Offline Audio Format', 
-          value: '320kbps MP3 / Direct Audio', 
-          onClick: () => showFeedback('Offline downloads use direct high-bitrate audio streams') 
+          label: 'Downloads',
+          value: 'Direct audio sources only',
+          onClick: () => showFeedback('Downloads are available only for direct audio sources. Streamed full songs play online.')
         },
       ]
     },
@@ -199,7 +189,7 @@ export const Settings: React.FC = () => {
             Settings & Preferences
           </h1>
           <p style={{ color: 'var(--text-secondary)' }}>
-            Manage audio fidelity, playback preferences, and user account
+            Manage appearance, playback preferences, and your account
           </p>
         </div>
       </div>

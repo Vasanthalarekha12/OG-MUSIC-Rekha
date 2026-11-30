@@ -4,10 +4,35 @@ import { Clock, Play, Trash2, Heart, Plus, ArrowLeft } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
 import type { HistoryItem } from '../../contexts/LibraryContext';
 import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+
+const useIsNarrow = (maxWidth = 480) => {
+  const query = `(max-width: ${maxWidth - 1}px)`;
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mql = window.matchMedia(query);
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+};
+
 export const History = () => {
   const { history, clearHistory, removeFromHistory, toggleFavorite, isFavorite } = useLibrary();
   const { playNext, playList } = usePlayer();
   const navigate = useNavigate();
+  const isNarrow = useIsNarrow(480);
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/home');
+  };
+  const handleClearHistory = () => {
+    if (window.confirm('Clear your entire listening history? This cannot be undone.')) {
+      clearHistory();
+    }
+  };
 
   // Group by date
   const groupedHistory = history.reduce((acc: Record<string, HistoryItem[]>, item) => {
@@ -29,17 +54,17 @@ export const History = () => {
 
   return (
     <div style={{ paddingBottom: '32px' }}>
-      <div style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+      <div style={{ marginBottom: '32px', display: 'flex', flexWrap: 'wrap', gap: '16px', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: '1 1 240px' }}>
           <button 
-            onClick={() => navigate('/playlists')}
+            onClick={goBack}
             className="hover-lift"
-            style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
+            style={{ width: '40px', height: '40px', flexShrink: 0, borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
           >
             <ArrowLeft size={20} />
           </button>
-          <div>
-            <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px', letterSpacing: '-0.5px' }}>
+          <div style={{ minWidth: 0, wordBreak: 'break-word' }}>
+            <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px', letterSpacing: '-0.5px' }}>
               Listening History
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)' }}>Tracks you've played recently</p>
@@ -48,7 +73,7 @@ export const History = () => {
         {history.length > 0 && (
           <button 
             className="hover-lift"
-            onClick={clearHistory}
+            onClick={handleClearHistory}
             style={{ 
               padding: '8px 16px', 
               borderRadius: 'var(--radius-full)', 
@@ -90,8 +115,8 @@ export const History = () => {
                       style={{ 
                         display: 'flex', 
                         alignItems: 'center', 
-                        gap: '16px', 
-                        padding: '12px 16px', 
+                        gap: isNarrow ? '8px' : '16px', 
+                        padding: isNarrow ? '10px 8px' : '12px 16px', 
                         backgroundColor: 'var(--surface)',
                         borderRadius: 'var(--radius-md)',
                         border: '1px solid transparent',
@@ -100,15 +125,17 @@ export const History = () => {
                       onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--surface-hover)'}
                       onMouseLeave={e => e.currentTarget.style.backgroundColor = 'var(--surface)'}
                     >
-                      <img src={item.song.coverUrl} alt={item.song.title} style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-sm)', objectFit: 'cover' }} />
+                      <img src={item.song.coverUrl} alt={item.song.title} style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-sm)', objectFit: 'cover', flexShrink: 0 }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.song.title}</div>
                         <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.song.artistName}</div>
                       </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', width: '60px', textAlign: 'right' }}>
-                        {format(new Date(item.playedAt), 'h:mm a')}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {!isNarrow && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', width: '60px', textAlign: 'right', flexShrink: 0 }}>
+                          {format(new Date(item.playedAt), 'h:mm a')}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: isNarrow ? '0px' : '8px', flexShrink: 0 }}>
                         <button onClick={() => toggleFavorite(item.song)} style={{ padding: '8px', color: fav ? 'var(--brand-red)' : 'var(--text-secondary)' }}>
                           <Heart size={18} fill={fav ? 'currentColor' : 'none'} />
                         </button>

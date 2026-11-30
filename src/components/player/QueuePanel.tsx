@@ -1,14 +1,30 @@
 import React, { useState } from 'react';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { Artwork } from '../ui/Artwork';
-import { X, GripVertical, Trash2, Play } from 'lucide-react';
+import { X, GripVertical, Trash2, Play, ChevronUp, ChevronDown } from 'lucide-react';
+import { showToast } from '../ui/Toast';
 
 interface QueuePanelProps {
   onClose: () => void;
 }
 
 export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
-  const { queue, queueIndex, jumpToQueue, clearQueue, removeFromQueue, reorderQueue } = usePlayer();
+  const { queue, queueIndex, jumpToQueue, clearQueue, removeFromQueue, reorderQueue, isListenerMode } = usePlayer();
+  const hostToast = () => showToast('The room host controls playback', 'info');
+  const lockedStyle: React.CSSProperties = isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {};
+  const iconBtn: React.CSSProperties = { minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', background: 'transparent', border: 'none', cursor: 'pointer' };
+
+  const handleClear = () => {
+    if (isListenerMode) return hostToast();
+    if (queue.length === 0) return;
+    if (window.confirm('Clear the whole queue?')) clearQueue();
+  };
+
+  const move = (from: number, to: number) => {
+    if (isListenerMode) return hostToast();
+    if (to < 0 || to >= queue.length) return;
+    reorderQueue(from, to);
+  };
   
   // Basic drag and drop state
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -42,16 +58,33 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
         display: 'flex',
         flexDirection: 'column',
         animation: 'slideUpFade 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
       }}
+      data-no-swipe=""
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '24px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 16px 16px 24px' }}>
         <div>
           <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#fff' }}>Playing Next</h2>
           <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{queue.length} tracks</p>
+          {isListenerMode && (
+            <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '10px', fontWeight: 700, letterSpacing: '0.5px', color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '3px 8px', borderRadius: '999px' }}>
+              Host controls playback
+            </span>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: '16px' }}>
-          <button onClick={clearQueue} style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: 600 }}>Clear</button>
-          <button onClick={onClose} style={{ color: '#fff', padding: '4px' }}><X size={24} /></button>
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={handleClear}
+            aria-disabled={isListenerMode || undefined}
+            style={{ ...iconBtn, padding: '0 12px', fontSize: '14px', fontWeight: 600, ...lockedStyle }}
+          >
+            Clear
+          </button>
+          <button type="button" onClick={onClose} aria-label="Close queue" style={{ ...iconBtn, color: '#fff' }}><X size={24} /></button>
         </div>
       </div>
 
@@ -62,7 +95,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
           return (
             <div 
               key={item.id}
-              draggable
+              draggable={!isListenerMode}
               onDragStart={(e) => handleDragStart(e, index)}
               onDragOver={(e) => handleDragOver(e)}
               onDrop={(e) => handleDrop(e, index)}
@@ -80,10 +113,11 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
                 position: 'relative',
                 overflow: 'hidden' // for swipe actions
               }}
-              onClick={() => jumpToQueue(index)}
+              onClick={() => (isListenerMode ? hostToast() : jumpToQueue(index))}
             >
               <div 
-                style={{ cursor: 'grab', paddingRight: '12px', color: 'var(--text-secondary)' }}
+                className="queue-grip"
+                style={{ cursor: 'grab', paddingRight: '12px', color: 'var(--text-secondary)', ...lockedStyle }}
                 onClick={(e) => e.stopPropagation()} // don't play when clicking drag handle
               >
                 <GripVertical size={20} />
@@ -98,7 +132,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
                 )}
               </div>
               
-              <div style={{ flex: 1, minWidth: 0, paddingRight: '16px' }}>
+              <div style={{ flex: 1, minWidth: 0, paddingRight: '8px' }}>
                 <p className="line-clamp-1" style={{ fontSize: '16px', fontWeight: 600, color: isPlaying ? 'var(--brand-red)' : '#fff' }}>
                   {item.song.title}
                 </p>
@@ -107,12 +141,35 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
                 </p>
               </div>
 
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <button
+                  type="button"
+                  aria-label="Move up"
+                  aria-disabled={isListenerMode || index === 0 || undefined}
+                  onClick={(e) => { e.stopPropagation(); move(index, index - 1); }}
+                  style={{ ...iconBtn, minHeight: '32px', opacity: isListenerMode || index === 0 ? 0.4 : 1 }}
+                >
+                  <ChevronUp size={18} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move down"
+                  aria-disabled={isListenerMode || index === queue.length - 1 || undefined}
+                  onClick={(e) => { e.stopPropagation(); move(index, index + 1); }}
+                  style={{ ...iconBtn, minHeight: '32px', opacity: isListenerMode || index === queue.length - 1 ? 0.4 : 1 }}
+                >
+                  <ChevronDown size={18} />
+                </button>
+              </div>
               <button 
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (isListenerMode) return hostToast();
                   removeFromQueue(item.id);
                 }}
-                style={{ padding: '8px', color: 'var(--text-secondary)' }}
+                aria-disabled={isListenerMode || undefined}
+                style={{ ...iconBtn, ...lockedStyle }}
                 aria-label="Remove from queue"
               >
                 <Trash2 size={20} />

@@ -8,12 +8,17 @@ export const Favorites = () => {
   const navigate = useNavigate();
   const { playList, toggleShuffle, isShuffle } = usePlayer();
   const { favorites, toggleFavorite } = useLibrary();
+  const favContext = { type: 'playlist' as const, id: 'favorites', label: 'Favorites' };
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/playlists');
+  };
 
   return (
-    <div style={{ padding: '32px' }}>
+    <div style={{ paddingBottom: '32px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '32px' }}>
         <button 
-          onClick={() => navigate('/playlists')}
+          onClick={goBack}
           className="hover-lift"
           style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', border: 'none', cursor: 'pointer' }}
         >
@@ -31,7 +36,10 @@ export const Favorites = () => {
         <div style={{ display: 'flex', gap: '16px', marginBottom: '32px' }}>
           <button 
             className="hover-lift"
-            onClick={() => playList(favorites)}
+            onClick={() => {
+              if (isShuffle) toggleShuffle();
+              playList(favorites, 0, favContext);
+            }}
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--brand-red)', color: '#fff', fontWeight: 700 }}
           >
             <Play fill="currentColor" size={20} />
@@ -41,7 +49,7 @@ export const Favorites = () => {
             className="hover-lift" 
             onClick={() => {
               if (!isShuffle) toggleShuffle();
-              playList(favorites);
+              playList(favorites, Math.floor(Math.random() * favorites.length), favContext);
             }}
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px', borderRadius: 'var(--radius-full)', backgroundColor: 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 600 }}
           >
@@ -71,7 +79,7 @@ export const Favorites = () => {
                 e.stopPropagation();
                 toggleFavorite(song);
               }}
-              onPlayOverride={() => playList(favorites, index)}
+              onPlayOverride={() => playList(favorites, index, favContext)}
             />
           ))}
         </div>

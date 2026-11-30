@@ -10,6 +10,7 @@ import { useSettings } from './SettingsContext';
 import { audioEngine } from '../audio/AudioEngine';
 import { musicDiscoveryService } from '../services/musicDiscoveryService';
 import { fullTrackResolver } from '../services/audio/fullTrackResolver';
+import { showToast } from '../components/ui/Toast';
 
 export interface PlaybackBroadcastEvent {
   type: 'PLAY' | 'PAUSE' | 'SEEK' | 'TRACK_CHANGE' | 'QUEUE_CHANGE';
@@ -116,7 +117,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const [playbackVerifiedState, setPlaybackVerifiedState] = useState<PlaybackVerifiedStatus>('TRACK_SELECTED');
   const [isAudioUnlocked, setIsAudioUnlocked] = useState<boolean>(true);
 
-  const [playbackRate, setPlaybackRate] = useState(1);
+  const [playbackRate, setPlaybackRateState] = useState(1);
+  const isPlayingRef = useRef(false);
   const [eqGains, setEqGainsState] = useState<number[]>(() => {
     try {
       const saved = localStorage.getItem('og_music_eq_gains');
@@ -142,6 +144,13 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const [isListenerMode, setIsListenerMode] = useState(false);
 
   const ytPlayerRef = useRef<YouTubePlayer | null>(null);
+  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  // Listeners keep normal speed so they stay in sync with the room
+  const setPlaybackRate = useCallback((rate: number) => {
+    if (isListenerMode) return;
+    setPlaybackRateState(rate);
+  }, [isListenerMode]);
+  useEffect(() => { if (isListenerMode) setPlaybackRateState(1); }, [isListenerMode]);
   const recordedTrackIdRef = useRef<string | null>(null);
   const broadcastCallbackRef = useRef<((event: PlaybackBroadcastEvent) => void) | null>(null);
   // Incremented on every track load so a slow, older resolution can never override a newer click
@@ -444,7 +453,6 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     setCurrentTime(0);
     setDuration(song.duration || 0);
     setPlaybackVerifiedState('SOURCE_RESOLVING');
-    recommendationService.recordPlay(song);
 
     const broadcastTrack = (t: Song) => {
       if (!isListenerMode && broadcastCallbackRef.current) {
@@ -513,6 +521,11 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [playDirectAudio, loadYouTubeVideo, isListenerMode, queue, queueIndex, isShuffle, repeatMode]);
 
   const play = useCallback((song?: Song, context?: DiscoveryContext) => {
+    if (song && isListenerMode) {
+      // In a listen-together room the host decides what plays
+      if (song.id !== currentTrack?.id) showToast('You are listening with friends — leave the room to play your own songs', 'info');
+      return;
+    }
     if (song) {
       if (context) setCurrentContext(context);
       // Play a specific song
@@ -549,10 +562,14 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
         audioEngine.audio.play().catch(() => setError('Playback failed'));
       }
     }
-  }, [queue, currentTrack, loadAndPlayTrack]);
+  }, [queue, currentTrack, loadAndPlayTrack, isListenerMode]);
 
   const playList = useCallback((songs: Song[], startIndex: number = 0, context?: DiscoveryContext) => {
     if (songs.length === 0) return;
+    if (isListenerMode) {
+      showToast('You are listening with friends — leave the room to play your own songs', 'info');
+      return;
+    }
     const newQueue = songs.map(song => ({ id: Date.now().toString() + Math.random(), song }));
     setQueue(newQueue);
     setQueueIndex(startIndex);
@@ -574,7 +591,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
         }
       }).catch(() => {});
     }
-  }, [loadAndPlayTrack]);
+  }, [loadAndPlayTrack, isListenerMode]);
 
   const pause = useCallback(() => {
     if (isListenerMode) return;
@@ -923,12 +940,27 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
           { src: currentTrack.coverUrl || '', sizes: '512x512', type: 'image/jpeg' }
         ]
       });
-      navigator.mediaSession.setActionHandler('play', () => togglePlay());
-      navigator.mediaSession.setActionHandler('pause', () => togglePlay());
-      navigator.mediaSession.setActionHandler('previoustrack', () => previous());
-      navigator.mediaSession.setActionHandler('nexttrack', () => next());
+      // Explicit play/pause (toggling broke after the OS paused audio, e.g. during a call)
+      const ms = navigator.mediaSession;
+      const safe = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        try { ms.setActionHandler(action, handler); } catch { /* unsupported action */ }
+      };
+      safe('play', () => { if (!isPlayingRef.current) togglePlay(); });
+      safe('pause', () => { if (isPlayingRef.current) togglePlay(); });
+      safe('previoustrack', () => previous());
+      safe('nexttrack', () => next());
+      safe('seekto', (d) => { if (typeof d.seekTime === 'number') seek(d.seekTime); });
+      return () => {
+        (['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'] as MediaSessionAction[]).forEach(a => safe(a, null));
+      };
     }
-  }, [currentTrack, togglePlay, previous, next]);
+  }, [currentTrack, togglePlay, previous, next, seek]);
+
+  useEffect(() => {
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : (currentTrack ? 'paused' : 'none');
+    }
+  }, [isPlaying, currentTrack]);
 
   const getExactTime = useCallback(async (): Promise<number> => {
     const track = currentTrackRef.current;

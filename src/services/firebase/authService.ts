@@ -96,6 +96,8 @@ export const clearAuthRedirectDestination = (): void => {
   try {
     localStorage.removeItem(REDIRECT_DESTINATION_KEY);
     sessionStorage.removeItem(REDIRECT_DESTINATION_KEY);
+    localStorage.removeItem(PENDING_INVITE_KEY);
+    sessionStorage.removeItem(PENDING_INVITE_KEY);
   } catch {}
 };
 
@@ -212,17 +214,13 @@ export const authService = {
 
     // Initialize or merge Firestore user document
     if (db) {
-      try {
-        await setDoc(doc(db, 'users', cred.user.uid), {
-          id: cred.user.uid,
-          email: cred.user.email,
-          displayName: displayName?.trim() || (cred.user.email ? cred.user.email.split('@')[0] : 'User'),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        }, { merge: true });
-      } catch (err) {
-        console.warn('Firestore user profile initialization skipped/offline:', err);
-      }
+      void setDoc(doc(db, 'users', cred.user.uid), {
+        id: cred.user.uid,
+        email: cred.user.email,
+        displayName: displayName?.trim() || (cred.user.email ? cred.user.email.split('@')[0] : 'User'),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch((err) => console.warn('Firestore user profile initialization skipped/offline:', err));
     }
 
     return mapFirebaseUser(cred.user);
@@ -253,13 +251,9 @@ export const authService = {
 
     // Update last login timestamp in Firestore
     if (db) {
-      try {
-        await setDoc(doc(db, 'users', cred.user.uid), {
-          lastLoginAt: serverTimestamp()
-        }, { merge: true });
-      } catch {
-        // Non-fatal
-      }
+      void setDoc(doc(db, 'users', cred.user.uid), {
+        lastLoginAt: serverTimestamp()
+      }, { merge: true }).catch(console.warn);
     }
 
     return mapFirebaseUser(cred.user);
@@ -278,45 +272,34 @@ export const authService = {
       }
     }
 
-    // Inspect Firestore to preserve existing customizations
-    let existingProfile: any = null;
-    if (db) {
-      try {
-        const snap = await getDoc(doc(db, 'users', fbUser.uid));
-        if (snap.exists()) {
-          existingProfile = snap.data();
-          if (!realDisplayName && existingProfile.displayName) {
-            realDisplayName = existingProfile.displayName;
-          }
-          if (!realPhotoURL && existingProfile.photoURL) {
-            realPhotoURL = existingProfile.photoURL;
-          }
-        }
-      } catch (err) {
-        console.warn('Firestore read error in _syncGoogleUserProfile:', err);
-      }
-    }
-
     if (!realDisplayName) {
       realDisplayName = fbUser.email ? fbUser.email.split('@')[0] : 'User';
     }
 
-    // Save/merge the real Google user profile to Firestore
+    // Save/merge the Google user profile to Firestore in the background (never block sign-in)
     if (db) {
-      try {
-        await setDoc(doc(db, 'users', fbUser.uid), {
+      const firestore = db;
+      const displayNameForSync = realDisplayName;
+      const photoForSync = realPhotoURL;
+      void (async () => {
+        let existingProfile: any = null;
+        try {
+          const snap = await getDoc(doc(firestore, 'users', fbUser.uid));
+          if (snap.exists()) existingProfile = snap.data();
+        } catch (err) {
+          console.warn('Firestore read error in _syncGoogleUserProfile:', err);
+        }
+        await setDoc(doc(firestore, 'users', fbUser.uid), {
           id: fbUser.uid,
           email: fbUser.email || existingProfile?.email || '',
-          displayName: realDisplayName,
-          photoURL: realPhotoURL || null,
+          displayName: existingProfile?.displayName && !fbUser.displayName ? existingProfile.displayName : displayNameForSync,
+          photoURL: photoForSync || existingProfile?.photoURL || null,
           lastLoginAt: serverTimestamp(),
           authProvider: 'google.com',
           updatedAt: serverTimestamp(),
           createdAt: existingProfile?.createdAt || serverTimestamp(),
         }, { merge: true });
-      } catch (err) {
-        console.warn('Firestore sync error in _syncGoogleUserProfile:', err);
-      }
+      })().catch(console.warn);
     }
 
     return {

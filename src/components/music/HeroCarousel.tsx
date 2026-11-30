@@ -13,6 +13,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onSelect, act
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
   const resumeTimerRef = useRef<number | null>(null);
 
   // Preference for reduced motion
@@ -85,16 +86,20 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onSelect, act
   // Touch Swipe gestures
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartXRef.current = e.touches[0].clientX;
+    touchStartYRef.current = e.touches[0].clientY;
     pauseWithResumeTimeout();
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (touchStartXRef.current === null) return;
     const endX = e.changedTouches[0].clientX;
+    const endY = e.changedTouches[0].clientY;
     const diff = endX - touchStartXRef.current;
+    const diffY = touchStartYRef.current === null ? 0 : endY - touchStartYRef.current;
     touchStartXRef.current = null;
+    touchStartYRef.current = null;
 
-    if (Math.abs(diff) > 40) {
+    if (Math.abs(diff) > Math.abs(diffY) && Math.abs(diff) > 40) {
       if (diff > 0) {
         goToPrev();
       } else {
@@ -176,7 +181,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onSelect, act
               background: 'rgba(255, 255, 255, 0.08)',
               border: '1px solid rgba(255, 255, 255, 0.12)',
               borderRadius: '20px',
-              padding: '4px 10px',
+              padding: '4px 12px',
+              minHeight: '40px',
               color: isPaused ? 'var(--brand-red, #DC2626)' : 'rgba(255, 255, 255, 0.8)',
               fontSize: '11px',
               fontWeight: 600,
@@ -199,8 +205,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onSelect, act
             aria-label="Previous card"
             className="hover-lift"
             style={{
-              width: '28px',
-              height: '28px',
+              width: '40px',
+              height: '40px',
               borderRadius: '50%',
               background: 'rgba(255, 255, 255, 0.08)',
               border: '1px solid rgba(255, 255, 255, 0.12)',
@@ -225,8 +231,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onSelect, act
             aria-label="Next card"
             className="hover-lift"
             style={{
-              width: '28px',
-              height: '28px',
+              width: '40px',
+              height: '40px',
               borderRadius: '50%',
               background: 'rgba(255, 255, 255, 0.08)',
               border: '1px solid rgba(255, 255, 255, 0.12)',

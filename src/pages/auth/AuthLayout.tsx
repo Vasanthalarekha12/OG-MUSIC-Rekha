@@ -165,7 +165,7 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({ children, title, subtitl
               />
             ))}
             <span style={{ fontSize: '11px', fontWeight: 600, letterSpacing: '1.5px', color: 'rgba(255, 255, 255, 0.6)', marginLeft: '12px', textTransform: 'uppercase' }}>
-              Hi-Res Audio 24-bit
+              Full songs · Listen together
             </span>
           </div>
 
@@ -175,7 +175,7 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({ children, title, subtitl
               Immerse in the Rhythm of Cinematic Sound.
             </div>
             <div style={{ fontSize: '13px', color: 'rgba(255, 255, 255, 0.65)', lineHeight: 1.5 }}>
-              Lossless streaming, movie soundtracks, curated collections, and personal library synchronization.
+              Full songs, listen together with friends, movie soundtracks, curated collections, and personal library synchronization.
             </div>
           </div>
         </div>
