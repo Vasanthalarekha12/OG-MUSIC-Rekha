@@ -229,7 +229,7 @@ export const Explore = () => {
 
       <section style={{ marginBottom: '40px' }}>
         <SectionHeader title="Trending Music" subtitle="Most popular right now" />
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: '8px 16px' }}>
           {trendingTracks.slice(0, 6).map((song, i) => (
             <TrackRow 
               key={song.id} 

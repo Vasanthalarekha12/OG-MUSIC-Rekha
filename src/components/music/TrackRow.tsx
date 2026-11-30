@@ -1,4 +1,5 @@
 import { usePlayer } from '../../contexts/PlayerContext';
+import { useLibrary } from '../../contexts/LibraryContext';
 import type { Song } from '../../types';
 import { Play, Pause, Heart, Trash2 } from 'lucide-react';
 import { Artwork } from '../ui/Artwork';
@@ -17,6 +18,7 @@ interface TrackRowProps {
 
 export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPlayOverride, onRemove, isFavorite, onToggleFavorite }: TrackRowProps) => {
   const { currentTrack, isPlaying, play, togglePlay } = usePlayer();
+  const library = useLibrary();
   const isCurrent = currentTrack?.id === song.id;
 
   const handlePlayPause = (e: React.MouseEvent) => {
@@ -30,18 +32,25 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
     }
   };
 
-  const currentIsFavorite = isFavorite !== undefined ? isFavorite : song.isFeatured;
+  // Real favorite state from the library (previously fell back to "isFeatured", showing fake red hearts)
+  const currentIsFavorite = isFavorite !== undefined ? isFavorite : library.isFavorite(song.id);
+  const handleFavorite = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onToggleFavorite) onToggleFavorite(e);
+    else library.toggleFavorite(song);
+  };
 
   return (
     <div 
       style={{
         display: 'flex',
         alignItems: 'center',
-        padding: '12px 16px',
+        padding: '10px 12px',
         borderRadius: 'var(--radius-md)',
         backgroundColor: isCurrent ? 'var(--surface-active)' : 'transparent',
         cursor: 'pointer',
-        gap: '16px',
+        gap: '12px',
+        minWidth: 0,
         border: '1px solid transparent',
         borderColor: isCurrent ? 'var(--brand-red-soft)' : 'transparent',
         transition: 'all var(--transition-fast)',
@@ -61,7 +70,8 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
       onDoubleClick={onPlayOverride ? onPlayOverride : () => play(song)}
     >
       <div style={{ 
-        width: '32px', 
+        width: '28px', 
+        flexShrink: 0,
         textAlign: 'center', 
         color: isCurrent ? 'var(--brand-red)' : 'var(--text-secondary)', 
         fontSize: 'var(--text-base)',
@@ -75,7 +85,7 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
       </div>
 
       {showCover && (
-        <div style={{ position: 'relative', width: '44px', height: '44px' }}>
+        <div style={{ position: 'relative', width: '44px', height: '44px', flexShrink: 0 }}>
           <Artwork src={song.coverUrl} alt={song.title} size="100%" radius="sm" />
           {isCurrent && (
             <div style={{
@@ -115,19 +125,19 @@ export const TrackRow = ({ song, index, showCover = true, showAlbum = true, onPl
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px', color: 'var(--text-secondary)' }}>
-        <button className="hover-lift" style={{ 
-          padding: '8px', 
+      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, color: 'var(--text-secondary)' }}>
+        <button className="hover-lift" aria-label={currentIsFavorite ? 'Remove from favorites' : 'Add to favorites'} style={{ 
+          padding: '6px', 
           borderRadius: '50%', 
           color: currentIsFavorite ? 'var(--brand-red)' : 'inherit',
           transition: 'transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1)'
         }}
-        onClick={onToggleFavorite}
+        onClick={handleFavorite}
         onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.8)'} 
         onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}>
            <Heart size={20} fill={currentIsFavorite ? 'currentColor' : 'none'} />
         </button>
-        <div style={{ width: '44px', textAlign: 'right', fontSize: 'var(--text-sm)', fontWeight: 500, fontFamily: 'monospace' }}>
+        <div style={{ width: '40px', textAlign: 'right', fontSize: 'var(--text-sm)', fontWeight: 500, fontFamily: 'monospace' }}>
           {song.duration ? `${Math.floor(song.duration / 60)}:${(song.duration % 60).toString().padStart(2, '0')}` : '--:--'}
         </div>
         

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Music } from 'lucide-react';
 
@@ -32,14 +32,12 @@ export const Artwork: React.FC<ArtworkProps> = ({
   fallbackType,
   style
 }) => {
-  const [hasError, setHasError] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  // Reset states when image source changes
-  useEffect(() => {
-    setHasError(false);
-    setIsLoaded(false);
-  }, [src]);
+  // Track load/error per src (no reset effect: an effect that runs after mount used to
+  // re-hide images that had already loaded from cache, leaving covers invisible app-wide)
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [errorSrc, setErrorSrc] = useState<string | null>(null);
+  const isLoaded = Boolean(src) && loadedSrc === src;
+  const hasError = Boolean(src) && errorSrc === src;
 
   const borderRadius = `var(--radius-${radius})`;
   const isArtist = fallbackType === 'artist' || radius === 'full';
@@ -71,8 +69,12 @@ export const Artwork: React.FC<ArtworkProps> = ({
           src={src} 
           alt={alt}
           loading="lazy"
-          onLoad={() => setIsLoaded(true)}
-          onError={() => setHasError(true)}
+          ref={(img) => {
+            // Cached images can finish before React attaches onLoad
+            if (img && img.complete && img.naturalWidth > 0 && loadedSrc !== src) setLoadedSrc(src);
+          }}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setErrorSrc(src)}
           style={{
             width: '100%',
             height: '100%',
