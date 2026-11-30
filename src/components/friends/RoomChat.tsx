@@ -77,7 +77,7 @@ export const RoomChat = () => {
           return (
             <span
               key={m.id}
-              title={m.displayName}
+              title={activeRoom?.participants?.[m.userId]?.displayName || m.displayName}
               style={{
                 position: 'absolute',
                 bottom: '70px',
@@ -116,7 +116,7 @@ export const RoomChat = () => {
             return (
               <div key={m.id} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}>
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
-                  {mine ? 'You' : m.displayName}{isHostMsg ? ' · Host' : ''} · {timeLabel(m.createdAt)}
+                  {mine ? 'You' : (activeRoom.participants?.[m.userId]?.displayName || m.displayName)}{isHostMsg ? ' · Host' : ''} · {timeLabel(m.createdAt)}
                 </span>
                 <span
                   style={{

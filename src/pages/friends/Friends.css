@@ -841,3 +841,46 @@
   .fr-round-btn { width: 48px; height: 48px; }
   .fr-row-card .fr-person-note { white-space: normal; }
 }
+
+/* ---------- Room header: host, live badge, who's here ---------- */
+.fr-room-head { gap: 14px; }
+.fr-room-head-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.fr-leave-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  height: 40px; padding: 0 14px; border-radius: 999px;
+  background: rgba(248,113,113,0.12); color: #f87171;
+  border: 1px solid rgba(248,113,113,0.45);
+  font-size: 0.92rem; font-weight: 800; cursor: pointer;
+}
+.fr-leave-btn:active { transform: scale(0.96); }
+
+.fr-people-strip {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 10px; border-radius: 14px; cursor: pointer;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+  color: var(--text-primary, #fff); text-align: left;
+}
+.fr-people-strip:active { transform: scale(0.99); }
+.fr-avatar-stack { display: inline-flex; align-items: center; flex-shrink: 0; }
+.fr-avatar-stack-item { display: inline-flex; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface, #141418); }
+.fr-avatar-stack-item + .fr-avatar-stack-item,
+.fr-avatar-stack-item + .fr-avatar-more { margin-left: -10px; }
+.fr-avatar-more {
+  width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.15); font-size: 0.75rem; font-weight: 800; box-shadow: 0 0 0 2px var(--surface, #141418);
+}
+.fr-people-count { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 0.95rem; flex: 1; min-width: 0; white-space: nowrap; }
+.fr-people-toggle { display: inline-flex; align-items: center; gap: 2px; font-size: 0.85rem; font-weight: 700; color: var(--text-secondary, rgba(255,255,255,0.7)); flex-shrink: 0; }
+.fr-people-open { padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); }
+
+.fr-icon-circle-sm { width: 40px !important; height: 40px !important; flex-shrink: 0; }
+.fr-person-name.fr-wrap { white-space: normal; line-height: 1.25; }
+.fr-round-red { background: var(--brand-red, #ff1616) !important; color: #fff !important; border: none; flex-shrink: 0; }
+
+/* Two tabs always fit side by side (no "Frien…" cut off on phones) */
+.fr-tabs { overflow: visible; gap: 8px; }
+.fr-tabs .friends-tab-btn { flex: 1 1 0; min-width: 0; flex-shrink: 1; padding: 10px 12px; }
+@media (max-width: 480px) {
+  .fr-tabs .friends-tab-btn { font-size: 0.95rem; gap: 6px; min-height: 50px; padding: 8px 8px; }
+  .fr-tabs .friends-tab-btn svg { width: 19px; height: 19px; flex-shrink: 0; }
+}

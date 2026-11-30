@@ -81,6 +81,36 @@ export function toMillis(value: unknown): number | null {
   return typeof v.toMillis === 'function' ? v.toMillis() : null;
 }
 
+// ------------------------------------------------------------------
+// Current name & photo of any user (what they set in Settings), cached for a few minutes.
+// Friend lists keep a copy from the day the friendship started; this keeps them up to date.
+// ------------------------------------------------------------------
+type PublicProfile = { displayName?: string; photoURL?: string };
+const profileCache = new Map<string, { at: number; p: Promise<PublicProfile | null> }>();
+function getPublicProfile(uid: string): Promise<PublicProfile | null> {
+  const hit = profileCache.get(uid);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.p;
+  const p = (async (): Promise<PublicProfile | null> => {
+    if (!db) return null;
+    try {
+      const snap = await getDoc(doc(db, 'users', uid));
+      if (!snap.exists()) return null;
+      const d = snap.data() as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+      const plainPhoto = str(d.photoURL);
+      return {
+        displayName: str(d.customDisplayName) || str(d.displayName),
+        photoURL: str(d.customPhotoThumb)
+          || (d.customPhotoRemoved ? undefined : (plainPhoto && !plainPhoto.startsWith('data:') ? plainPhoto : undefined)),
+      };
+    } catch {
+      return null;
+    }
+  })();
+  profileCache.set(uid, { at: Date.now(), p });
+  return p;
+}
+
 /**
  * Short, easy-to-share invite code (8 letters/digits, no look-alikes like 0/o or 1/l).
  * 31^8 ≈ 850 billion combinations, so codes can't be guessed.
@@ -744,7 +774,9 @@ export class FriendsService {
           collection(db, 'friendships'),
           where('users', 'array-contains', userId)
         );
+        let version = 0;
         return onSnapshot(q, (snap) => {
+          const mine = ++version;
           const list = snap.docs.map(d => d.data() as Friendship);
           const friends: User[] = list
             .filter(f => f.status === 'accepted')
@@ -758,6 +790,14 @@ export class FriendsService {
               };
             });
           callback(friends);
+          // Then swap in each friend's current name & photo
+          Promise.all(friends.map(async f => {
+            const prof = await getPublicProfile(f.id);
+            if (!prof) return f;
+            return { ...f, displayName: prof.displayName || f.displayName, photoURL: prof.photoURL ?? f.photoURL };
+          })).then(fresh => {
+            if (mine === version) callback(fresh);
+          }).catch(() => {});
         });
       } catch {}
     }
