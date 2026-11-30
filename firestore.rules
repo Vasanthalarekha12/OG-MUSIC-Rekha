@@ -74,7 +74,6 @@ service cloud.firestore {
       // Update rules:
       // Host can update entire playback state, queue, and participants
       // Participants can only update their own heartbeat, ask for control, or remove themselves
-      // Members the host allowed to control (canControl) may also send a playback command
       allow update: if isAuthenticated() && (
         resource.data.hostId == request.auth.uid ||
         (
@@ -89,18 +88,27 @@ service cloud.firestore {
             request.resource.data.participants[request.auth.uid].get('canControl', false) ==
               resource.data.participants[request.auth.uid].get('canControl', false)
           )
-        ) ||
-        (
-          // Co-controller sending a command for the host's player to carry out
-          request.auth.uid in resource.data.participants &&
-          resource.data.participants[request.auth.uid].get('canControl', false) == true &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['controlCommand', 'updatedAt']) &&
-          request.resource.data.controlCommand.by == request.auth.uid
         )
       );
 
       // Only host can delete / end room
       allow delete: if isAuthenticated() && resource.data.hostId == request.auth.uid;
+
+      // Playback commands from members the host allowed to control the music.
+      // The host's device runs each one, then deletes it.
+      match /commands/{commandId} {
+        function room() {
+          return get(/databases/$(database)/documents/listeningRooms/$(roomId)).data;
+        }
+        allow read, delete: if isAuthenticated() && room().hostId == request.auth.uid;
+        allow create: if isAuthenticated() &&
+          request.auth.uid in room().participants &&
+          room().participants[request.auth.uid].get('id', '') == request.auth.uid &&
+          room().participants[request.auth.uid].get('canControl', false) == true &&
+          request.resource.data.by == request.auth.uid &&
+          request.resource.data.id == commandId &&
+          request.resource.data.action in ['PLAY_SONG', 'PLAY_LIST', 'PAUSE', 'RESUME', 'NEXT', 'PREVIOUS', 'SEEK', 'ADD_TO_QUEUE', 'PLAY_NEXT', 'JUMP'];
+      }
 
       // Room chat & emoji reactions — visible only to current room members
       match /messages/{messageId} {

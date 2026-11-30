@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AuthLayout } from './AuthLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { getAuthErrorMessage } from '../../services/firebase/authService';
-import { Mail, CheckCircle2, AlertCircle, Loader2, ArrowLeft } from 'lucide-react';
+import { Mail, CheckCircle2, AlertCircle, Loader2, ArrowLeft, Send } from 'lucide-react';
 
 export const ForgotPassword: React.FC = () => {
   const { resetPassword } = useAuth();
@@ -35,8 +35,8 @@ export const ForgotPassword: React.FC = () => {
 
   return (
     <AuthLayout
-      title="Password Recovery"
-      subtitle="Enter your email to receive a secure password reset link"
+      title="Forgot password"
+      subtitle="We will email you a link"
     >
 
       {/* Success Confirmation State */}
@@ -56,8 +56,8 @@ export const ForgotPassword: React.FC = () => {
         >
           <div
             style={{
-              width: '48px',
-              height: '48px',
+              width: '72px',
+              height: '72px',
               borderRadius: '50%',
               backgroundColor: 'rgba(34, 197, 94, 0.2)',
               display: 'flex',
@@ -66,21 +66,21 @@ export const ForgotPassword: React.FC = () => {
               color: '#4ADE80'
             }}
           >
-            <CheckCircle2 size={28} />
+            <CheckCircle2 size={44} />
           </div>
 
           <div>
             <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#FFFFFF', marginBottom: '8px' }}>
-              Reset Link Dispatched
+              Email sent
             </h3>
-            <p style={{ fontSize: '14px', color: 'rgba(255, 255, 255, 0.75)', lineHeight: 1.6, margin: 0 }}>
-              If an account is associated with <strong>{email}</strong>, a secure password reset email has been sent.
+            <p style={{ fontSize: '17px', color: 'rgba(255, 255, 255, 0.75)', lineHeight: 1.6, margin: 0 }}>
+              Check <strong>{email}</strong>
             </p>
           </div>
 
           <div
             style={{
-              fontSize: '13px',
+              fontSize: '15px',
               backgroundColor: 'rgba(0,0,0,0.3)',
               borderRadius: '8px',
               padding: '12px 16px',
@@ -89,7 +89,7 @@ export const ForgotPassword: React.FC = () => {
               width: '100%'
             }}
           >
-            Please check your <strong>Inbox</strong> and <strong>Spam / Junk</strong> folder. Click the link provided in the email to set a new password.
+            Not there? Look in <strong>Spam</strong>.
           </div>
 
           <Link
@@ -103,15 +103,18 @@ export const ForgotPassword: React.FC = () => {
               backgroundColor: 'var(--brand-red, #DC2626)',
               color: '#FFFFFF',
               textDecoration: 'none',
-              padding: '12px 24px',
-              borderRadius: '12px',
+              padding: '0 24px',
+              minHeight: '56px',
+              width: '100%',
+              justifyContent: 'center',
+              borderRadius: '16px',
               fontWeight: 700,
-              fontSize: '14px',
+              fontSize: '17px',
               boxShadow: '0 4px 14px rgba(220, 38, 38, 0.35)'
             }}
           >
             <ArrowLeft size={16} />
-            <span>Return to Sign In</span>
+            <span>Sign in</span>
           </Link>
         </div>
       ) : (
@@ -123,17 +126,17 @@ export const ForgotPassword: React.FC = () => {
               style={{
                 backgroundColor: 'rgba(220, 38, 38, 0.12)',
                 border: '1px solid rgba(220, 38, 38, 0.35)',
-                borderRadius: '12px',
+                borderRadius: '16px',
                 padding: '12px 16px',
                 marginBottom: '20px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                fontSize: '13px',
+                fontSize: '15px',
                 color: '#FCA5A5'
               }}
             >
-              <AlertCircle size={18} style={{ flexShrink: 0 }} />
+              <AlertCircle size={22} style={{ flexShrink: 0 }} />
               <span>{error}</span>
             </div>
           )}
@@ -144,20 +147,20 @@ export const ForgotPassword: React.FC = () => {
                 htmlFor="forgot-email"
                 style={{
                   display: 'block',
-                  fontSize: '13px',
+                  fontSize: '15px',
                   fontWeight: 600,
                   color: 'var(--text-secondary, #A1A1A1)',
                   marginBottom: '6px'
                 }}
               >
-                Registered Email Address
+                Email
               </label>
               <div style={{ position: 'relative' }}>
                 <Mail
-                  size={18}
+                  size={22}
                   style={{
                     position: 'absolute',
-                    left: '14px',
+                    left: '16px',
                     top: '50%',
                     transform: 'translateY(-50%)',
                     color: 'var(--text-muted, #777777)'
@@ -175,10 +178,11 @@ export const ForgotPassword: React.FC = () => {
                     width: '100%',
                     backgroundColor: 'rgba(255, 255, 255, 0.04)',
                     border: '1px solid rgba(255, 255, 255, 0.12)',
-                    borderRadius: '12px',
-                    padding: '13px 14px 13px 44px',
+                    borderRadius: '16px',
+                    padding: '14px 16px 14px 52px',
+                minHeight: '58px',
                     color: '#FFFFFF',
-                    fontSize: '16px',
+                    fontSize: '18px',
                     outline: 'none',
                     transition: 'border-color 0.2s, box-shadow 0.2s'
                   }}
@@ -202,9 +206,10 @@ export const ForgotPassword: React.FC = () => {
                 backgroundColor: 'var(--brand-red, #DC2626)',
                 color: '#FFFFFF',
                 border: 'none',
-                borderRadius: '12px',
-                padding: '14px',
-                fontSize: '15px',
+                borderRadius: '16px',
+                padding: '0 20px',
+            minHeight: '58px',
+                fontSize: '19px',
                 fontWeight: 700,
                 cursor: loading ? 'not-allowed' : 'pointer',
                 display: 'flex',
@@ -218,11 +223,14 @@ export const ForgotPassword: React.FC = () => {
             >
               {loading ? (
                 <>
-                  <Loader2 size={18} className="spin-animation" />
-                  <span>Dispatching Reset Email...</span>
+                  <Loader2 size={22} className="spin-animation" />
+                  <span>Sending…</span>
                 </>
               ) : (
-                'Send Password Reset Link'
+                <>
+                  <Send size={24} />
+                  <span>Send link</span>
+                </>
               )}
             </button>
           </form>
@@ -233,15 +241,17 @@ export const ForgotPassword: React.FC = () => {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                gap: '8px',
+                minHeight: '48px',
+                padding: '0 12px',
                 color: 'var(--text-secondary, #A1A1A1)',
-                fontSize: '13px',
+                fontSize: '17px',
                 textDecoration: 'none',
                 fontWeight: 600
               }}
             >
               <ArrowLeft size={16} />
-              <span>Back to Sign In</span>
+              <span>Back</span>
             </Link>
           </div>
         </>

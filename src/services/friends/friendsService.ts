@@ -1122,6 +1122,10 @@ export class FriendsService {
   async setParticipantControl(roomId: string, hostId: string, participantId: string, canControl: boolean): Promise<void> {
     if (participantId === hostId) return;
     if (db) {
+      // Never recreate a half-empty entry for someone who has just left or been removed
+      const snap = await getDoc(doc(db, 'listeningRooms', roomId));
+      const current = snap.exists() ? (snap.data() as ListeningRoom) : null;
+      if (!current?.participants?.[participantId]?.id) return;
       await updateDoc(doc(db, 'listeningRooms', roomId), {
         [`participants.${participantId}.canControl`]: canControl,
         [`participants.${participantId}.wantsControl`]: false,
@@ -1135,23 +1139,58 @@ export class FriendsService {
     await this.saveRoom({ ...room, updatedAt: Date.now() });
   }
 
-  /** A co-controller sends a playback command; the host's device carries it out. */
+  /**
+   * A co-controller sends a playback command; the host's device carries it out.
+   * Each command is its own document (a queue), so quick taps or two controllers at once are never lost.
+   */
   async sendControlCommand(roomId: string, command: RoomControlCommand): Promise<void> {
     const clean: RoomControlCommand = JSON.parse(JSON.stringify({
       ...command,
       ...(command.song ? { song: slimSong(command.song) } : {}),
-      ...(command.songs ? { songs: command.songs.slice(0, 50).map(s => slimSong(s)) } : {}),
+      ...(command.songs ? { songs: command.songs.map(s => slimSong(s)) } : {}),
     }));
     if (db) {
-      await updateDoc(doc(db, 'listeningRooms', roomId), {
-        controlCommand: clean,
-        updatedAt: Date.now(),
-      });
+      await setDoc(doc(db, 'listeningRooms', roomId, 'commands', clean.id), clean);
       return;
     }
     const room = await this.getRoom(roomId);
     if (!room || room.status !== 'active') return;
     await this.saveRoom({ ...room, controlCommand: clean, updatedAt: Date.now() });
+  }
+
+  /**
+   * Host side: deliver each new command exactly once, oldest first, then delete it.
+   * Commands already waiting when the host (re)connects are discarded, never replayed.
+   */
+  subscribeToControlCommands(roomId: string, onCommand: (cmd: RoomControlCommand) => void): () => void {
+    const seen = new Set<string>();
+    if (db) {
+      const firestore = db;
+      let initial = true;
+      return onSnapshot(collection(firestore, 'listeningRooms', roomId, 'commands'), (snap) => {
+        const added = snap.docChanges()
+          .filter(c => c.type === 'added')
+          .map(c => c.doc.data() as RoomControlCommand)
+          .sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
+        for (const cmd of added) {
+          if (!cmd?.id || seen.has(cmd.id)) continue;
+          seen.add(cmd.id);
+          if (!initial) onCommand(cmd);
+          deleteDoc(doc(firestore, 'listeningRooms', roomId, 'commands', cmd.id)).catch(() => {});
+        }
+        initial = false;
+      }, (err) => console.warn('Control command listener error:', err));
+    }
+    // Offline fallback: the latest command lives on the room itself
+    let initial = true;
+    return this.subscribeToRoom(roomId, (room) => {
+      const cmd = room?.controlCommand;
+      if (cmd?.id && !seen.has(cmd.id)) {
+        seen.add(cmd.id);
+        if (!initial) onCommand(cmd);
+      }
+      initial = false;
+    });
   }
 
   async endRoom(roomId: string, hostId: string): Promise<void> {

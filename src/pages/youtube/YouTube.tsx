@@ -152,7 +152,8 @@ export const YouTubePage = () => {
   }, [videoId]);
 
   const handleVideoClick = (video: Song) => {
-    pause();
+    // In a listen-together room, opening a video must not pause the music for everyone
+    if (!isListenerMode) pause();
     setActiveVideo(video);
     navigate(`/youtube?v=${video.id}`, { state: { video } });
     if (typeof document !== 'undefined') {

@@ -9,7 +9,7 @@ interface QueuePanelProps {
 }
 
 export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
-  const { queue, queueIndex, jumpToQueue, clearQueue, removeFromQueue, reorderQueue, isListenerMode } = usePlayer();
+  const { queue, queueIndex, jumpToQueue, clearQueue, removeFromQueue, reorderQueue, isListenerMode, isControlLocked } = usePlayer();
   const hostToast = () => showToast('The room host controls playback', 'info');
   const lockedStyle: React.CSSProperties = isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {};
   const iconBtn: React.CSSProperties = { minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', background: 'transparent', border: 'none', cursor: 'pointer' };
@@ -113,7 +113,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
                 position: 'relative',
                 overflow: 'hidden' // for swipe actions
               }}
-              onClick={() => (isListenerMode ? hostToast() : jumpToQueue(index))}
+              onClick={() => (isControlLocked ? hostToast() : jumpToQueue(index))}
             >
               <div 
                 className="queue-grip"

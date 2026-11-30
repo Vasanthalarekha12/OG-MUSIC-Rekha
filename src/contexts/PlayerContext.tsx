@@ -38,7 +38,7 @@ export type RemoteControlRequest =
   | { action: 'PAUSE' | 'RESUME' | 'NEXT' | 'PREVIOUS' }
   | { action: 'SEEK'; position: number }
   | { action: 'ADD_TO_QUEUE' | 'PLAY_NEXT'; song: Song }
-  | { action: 'JUMP'; index: number };
+  | { action: 'JUMP'; index: number; itemId?: string };
 export type RemoteControlSender = (request: RemoteControlRequest) => void;
 
 interface PlayerContextType {
@@ -930,7 +930,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [isListenerMode, currentTrack, queue, queueIndex, currentTime, isShuffle, repeatMode]);
 
   const jumpToQueue = useCallback((index: number) => {
-    if (isListenerMode) { sendRemote({ action: 'JUMP', index }); return; }
+    if (isListenerMode) { sendRemote({ action: 'JUMP', index, itemId: queue[index]?.id }); return; }
     if (queue[index]) {
       setQueueIndex(index);
       loadAndPlayTrack(queue[index].song);
@@ -974,16 +974,35 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
       const safe = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
         try { ms.setActionHandler(action, handler); } catch { /* unsupported action */ }
       };
-      safe('play', () => { if (!isPlayingRef.current) togglePlay(); });
-      safe('pause', () => { if (isPlayingRef.current) togglePlay(); });
-      safe('previoustrack', () => previous());
-      safe('nexttrack', () => next());
-      safe('seekto', (d) => { if (typeof d.seekTime === 'number') seek(d.seekTime); });
+      if (isListenerMode) {
+        // In a listen-together room, earbuds / lock-screen buttons only affect this phone's own sound,
+        // never the whole room (a Bluetooth disconnect must not pause everyone)
+        const local = (playIt: boolean) => {
+          if (currentTrackRef.current?.sourceType === 'youtube') {
+            if (playIt) ytPlayerRef.current?.playVideo(); else ytPlayerRef.current?.pauseVideo();
+          } else if (playIt) {
+            audioEngine.audio.play().catch(() => {});
+          } else {
+            audioEngine.audio.pause();
+          }
+        };
+        safe('play', () => local(true));
+        safe('pause', () => local(false));
+        safe('previoustrack', null);
+        safe('nexttrack', null);
+        safe('seekto', null);
+      } else {
+        safe('play', () => { if (!isPlayingRef.current) togglePlay(); });
+        safe('pause', () => { if (isPlayingRef.current) togglePlay(); });
+        safe('previoustrack', () => previous());
+        safe('nexttrack', () => next());
+        safe('seekto', (d) => { if (typeof d.seekTime === 'number') seek(d.seekTime); });
+      }
       return () => {
         (['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'] as MediaSessionAction[]).forEach(a => safe(a, null));
       };
     }
-  }, [currentTrack, togglePlay, previous, next, seek]);
+  }, [currentTrack, togglePlay, previous, next, seek, isListenerMode]);
 
   useEffect(() => {
     if ('mediaSession' in navigator) {

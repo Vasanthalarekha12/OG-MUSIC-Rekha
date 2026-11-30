@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Users,
-  Radio,
+  LogIn,
   Copy,
   Check,
   UserPlus,
@@ -27,6 +27,7 @@ import {
   Hourglass,
   ListMusic,
   Send,
+  Clock,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFriends } from '../../contexts/FriendsContext';
@@ -323,34 +324,28 @@ export const Friends = () => {
 
     return (
       <div className="friends-page-container">
-        <div className="friends-hero-banner">
-          <h1 className="friends-hero-title">
-            <Users size={32} color="var(--brand-red, #dc2626)" /> Friends — Listen Together
-          </h1>
-          <p className="friends-hero-subtitle">
-            Synchronize your music stream in real-time with friends. Wherever they are, listen to the exact same beat.
-          </p>
-        </div>
-
-        <div className="friends-card" style={{ maxWidth: '480px', margin: '40px auto', textAlign: 'center' }}>
-          <div className="friends-empty-icon" style={{ margin: '0 auto' }}>
-            <Users size={28} />
-          </div>
-          <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#fff' }}>
-            {guestInvite ? `Join ${guestInvite.hostName}'s Room` : 'Sign in to Connect with Friends'}
+        <div className="friends-card fr-start-card" style={{ marginTop: '24px', width: '100%', maxWidth: '480px' }}>
+          {guestInvite ? (
+            <div className="participant-avatar" style={{ width: 80, height: 80, fontSize: '2rem' }} aria-hidden="true">
+              {guestInvite.hostName.charAt(0).toUpperCase()}
+            </div>
+          ) : (
+            <div className="fr-hero-icons" aria-hidden="true">
+              <Users size={44} />
+              <Headphones size={56} />
+              <Music2 size={44} />
+            </div>
+          )}
+          <h2 className="fr-title">
+            {guestInvite ? `${guestInvite.hostName} invited you` : 'Listen with friends'}
           </h2>
-          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-            {guestInvite
-              ? `You received an invitation to join "${guestInvite.roomTitle}" hosted by ${guestInvite.hostName}. Sign in to send your request.`
-              : 'Create listening rooms, share synchronized audio sessions, and invite friends via WhatsApp.'}
-          </p>
+          <p className="fr-sub">Sign in first</p>
           <button
             type="button"
-            className="og-btn-primary"
-            style={{ width: '100%', marginTop: '8px' }}
+            className="fr-big-btn fr-big-btn-red fr-full"
             onClick={() => navigate('/login', { state: { from: returnPath } })}
           >
-            Sign In to Join Room
+            <LogIn size={24} /> Sign in
           </button>
         </div>
       </div>
@@ -396,162 +391,96 @@ export const Friends = () => {
   if (guestInvite && workflowState !== 'JOINED' && (!activeRoom || activeRoom.id !== guestInvite.roomId)) {
     const isHostOfInvite = guestInvite.hostId === user.id;
 
+    /** One big icon + one short line for each step of joining. */
+    const stateBlock = (icon: React.ReactNode, color: string, text: string, detail?: string | null) => (
+      <div className="fr-empty-song" style={{ color }} role="status" aria-live="polite" title={detail || undefined}>
+        {icon}
+        <span style={{ fontSize: '1.2rem', fontWeight: 800 }}>{text}</span>
+      </div>
+    );
+
+    const goHomeButton = (
+      <button type="button" className="fr-big-btn fr-big-btn-ghost fr-full" onClick={() => navigate('/friends')}>
+        <Headphones size={24} /> OK
+      </button>
+    );
+
     return (
       <div className="friends-page-container">
-        <div className="friends-hero-banner">
-          <h1 className="friends-hero-title">
-            <Radio size={30} color="var(--brand-red, #dc2626)" /> Room Invitation
-          </h1>
-          <p className="friends-hero-subtitle">
-            You were invited to a synchronized listening session on OG MUSIC.
-          </p>
-        </div>
-
-        <div className="friends-card" style={{ maxWidth: '520px', margin: '20px auto', textAlign: 'center' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
-            <div className="participant-avatar" style={{ width: '64px', height: '64px', fontSize: '1.4rem' }}>
-              {guestInvite.hostName.charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '1.3rem', color: '#fff' }}>{guestInvite.roomTitle}</h2>
-              <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                Hosted by <strong>{guestInvite.hostName}</strong>
-              </p>
-            </div>
+        <div className="friends-card fr-start-card" style={{ marginTop: '24px', width: '100%', maxWidth: '480px' }}>
+          <div className="participant-avatar" style={{ width: 80, height: 80, fontSize: '2rem' }} aria-hidden="true">
+            {guestInvite.hostName.charAt(0).toUpperCase()}
           </div>
+          <h2 className="fr-title">{guestInvite.hostName}</h2>
+          <p className="fr-sub"><Headphones size={18} style={{ verticalAlign: 'middle' }} /> {guestInvite.roomTitle}</p>
 
           {isHostOfInvite ? (
-            <div style={{ marginTop: '16px' }}>
-              <p style={{ color: 'var(--brand-red)', fontWeight: 600 }}>This is your own listening room invitation.</p>
-              <button type="button" className="og-btn-primary" onClick={() => navigate('/friends')}>
-                Open Your Listening Room
+            <>
+              {stateBlock(<Crown size={48} />, '#f59e0b', 'This is your room')}
+              <button type="button" className="fr-big-btn fr-big-btn-red fr-full" onClick={() => navigate('/friends')}>
+                <Play size={24} fill="currentColor" /> Open
               </button>
-            </div>
+            </>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
+            <div className="fr-stack">
               {/* 1. INVITED: Request to Join */}
               {workflowState === 'INVITED' && (
-                <button
-                  type="button"
-                  className="og-btn-primary hover-lift"
-                  style={{ width: '100%', padding: '12px', fontSize: '0.95rem' }}
-                  onClick={handleRequestToJoin}
-                >
-                  <UserPlus size={18} /> Request to Join Room
+                <button type="button" className="fr-big-btn fr-big-btn-red fr-full" onClick={handleRequestToJoin}>
+                  <UserPlus size={26} /> Ask to join
                 </button>
               )}
 
               {/* 2. REQUEST_PENDING: Waiting for Host */}
-              {workflowState === 'REQUEST_PENDING' && (
-                <div style={{ padding: '20px', background: 'rgba(255,255,255,0.04)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <div style={{ width: '32px', height: '32px', border: '3px solid rgba(220,38,38,0.2)', borderTopColor: 'var(--brand-red)', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 12px' }} />
-                  <p style={{ margin: 0, fontWeight: 700, color: '#fff', fontSize: '1.05rem' }}>Request Sent to Host</p>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', display: 'block', marginTop: '4px' }}>
-                    Waiting for <strong>{guestInvite.hostName}</strong> to approve your admission...
-                  </span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block', marginTop: '8px' }}>
-                    You will automatically enter the room as soon as the host accepts.
-                  </span>
-                </div>
-              )}
+              {workflowState === 'REQUEST_PENDING' &&
+                stateBlock(<Hourglass size={48} className="animate-pulse" />, '#facc15', 'Waiting for the host…')}
 
               {/* 3. APPROVED: Acceptance confirmed */}
-              {workflowState === 'APPROVED' && (
-                <div style={{ padding: '20px', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: '12px', color: '#4ade80' }}>
-                  <Check size={28} style={{ margin: '0 auto 8px', display: 'block' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Admission Approved!</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    {guestInvite.hostName} accepted your request. Transitioning into the room...
-                  </span>
-                </div>
-              )}
+              {workflowState === 'APPROVED' &&
+                stateBlock(<Check size={48} strokeWidth={3} />, '#4ade80', 'You are in!')}
 
               {/* 4. JOINING: Loading session */}
-              {workflowState === 'JOINING' && (
-                <div style={{ padding: '20px', background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.25)', borderRadius: '12px', color: '#38bdf8' }}>
-                  <div style={{ width: '32px', height: '32px', border: '3px solid rgba(56,189,248,0.2)', borderTopColor: '#38bdf8', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 12px' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Entering Listening Room...</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    Initializing synchronized audio session with {guestInvite.hostName}...
-                  </span>
-                </div>
-              )}
+              {workflowState === 'JOINING' &&
+                stateBlock(<RefreshCw size={48} className="animate-spin" />, '#38bdf8', 'Joining…')}
 
               {/* 5. REJECTED: Host declined */}
               {workflowState === 'REJECTED' && (
-                <div style={{ padding: '20px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '12px', color: '#f87171' }}>
-                  <AlertCircle size={28} style={{ margin: '0 auto 8px', display: 'block' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Admission Request Declined</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    The host declined your request to join this session.
-                  </span>
-                  <button
-                    type="button"
-                    className="og-btn-secondary"
-                    style={{ marginTop: '14px', width: '100%' }}
-                    onClick={() => setWorkflowState('INVITED')}
-                  >
-                    Request Again
+                <>
+                  {stateBlock(<X size={48} strokeWidth={3} />, '#f87171', 'The host said no')}
+                  <button type="button" className="fr-big-btn fr-big-btn-ghost fr-full" onClick={() => setWorkflowState('INVITED')}>
+                    <RefreshCw size={24} /> Ask again
                   </button>
-                </div>
+                </>
               )}
 
               {/* 6. EXPIRED / REVOKED */}
               {workflowState === 'EXPIRED' && (
-                <div style={{ padding: '20px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '12px', color: '#fbbf24' }}>
-                  <AlertCircle size={28} style={{ margin: '0 auto 8px', display: 'block' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Invitation Expired or Revoked</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    {workflowError || 'This invitation is no longer active. Please request a fresh invitation link from the host.'}
-                  </span>
-                  <button
-                    type="button"
-                    className="og-btn-secondary"
-                    style={{ marginTop: '14px', width: '100%' }}
-                    onClick={() => navigate('/friends')}
-                  >
-                    Go to Listening Rooms
-                  </button>
-                </div>
+                <>
+                  {stateBlock(<Clock size={48} />, '#fbbf24', 'This link has expired', workflowError)}
+                  {goHomeButton}
+                </>
               )}
 
-              {/* 7. ROOM_FULL (Capacity 10/10) */}
+              {/* 7. ROOM_FULL */}
               {workflowState === 'ROOM_FULL' && (
-                <div style={{ padding: '20px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '12px', color: '#fbbf24' }}>
-                  <Users size={28} style={{ margin: '0 auto 8px', display: 'block' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Listening Room Full (10/10)</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    This room has reached its maximum capacity of 10 participants.
-                  </span>
-                  <button
-                    type="button"
-                    className="og-btn-secondary"
-                    style={{ marginTop: '14px', width: '100%' }}
-                    onClick={() => navigate('/friends')}
-                  >
-                    Explore OG MUSIC
-                  </button>
-                </div>
+                <>
+                  {stateBlock(<Users size={48} />, '#fbbf24', 'Room is full')}
+                  {goHomeButton}
+                </>
               )}
 
-              {/* 8. FAILED: Error with real Retry Joining Room action */}
+              {/* 8. FAILED: Error with real Retry action */}
               {workflowState === 'FAILED' && (
-                <div style={{ padding: '20px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '12px', color: '#f87171' }}>
-                  <AlertCircle size={28} style={{ margin: '0 auto 8px', display: 'block' }} />
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem' }}>Connection Failed</p>
-                  <span style={{ fontSize: '0.85rem', color: '#cbd5e1', display: 'block', marginTop: '4px' }}>
-                    {workflowError || 'Unable to join the listening room.'}
-                  </span>
+                <>
+                  {stateBlock(<AlertCircle size={48} />, '#f87171', 'Something went wrong', workflowError)}
                   <button
                     type="button"
-                    className="og-btn-primary hover-lift"
-                    style={{ marginTop: '14px', width: '100%' }}
+                    className="fr-big-btn fr-big-btn-red fr-full"
                     onClick={handleRetryJoin}
                     disabled={isJoiningRoom}
                   >
-                    <RefreshCw size={16} /> {isJoiningRoom ? 'Connecting...' : 'Retry Joining Room'}
+                    <RefreshCw size={24} className={isJoiningRoom ? 'animate-spin' : undefined} /> {isJoiningRoom ? 'Joining…' : 'Retry'}
                   </button>
-                </div>
+                </>
               )}
             </div>
           )}

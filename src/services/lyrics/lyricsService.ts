@@ -29,7 +29,12 @@ const API = 'https://lrclib.net/api';
 const cache = new Map<string, Promise<Lyrics | null>>();
 
 /** "Song Name (From \"Movie\") | Lyrical Video" -> "Song Name" */
-export function cleanSongTitle(title: string): string {
+export function cleanSongTitle(title: string, artist = ''): string {
+  // "Artist - Song (Official Video)": keep the song part, not the artist part
+  const dash = title.split(/\s[–—-]\s/);
+  if (dash.length > 1 && artist && dash[0].toLowerCase().includes(artist.toLowerCase().split(/[,&]/)[0].trim())) {
+    title = dash.slice(1).join(' - ');
+  }
   return title
     .replace(/&amp;/g, '&')
     .replace(/&#39;|&quot;/g, "'")
@@ -79,7 +84,12 @@ async function getJson<T>(url: string): Promise<T | null> {
 
 /** Prefer synced lyrics, then a length close to the song's length. */
 function pickBest(records: LrcLibRecord[], duration: number): LrcLibRecord | null {
-  const usable = records.filter(r => !r.instrumental && (r.syncedLyrics || r.plainLyrics));
+  const usable = records
+    .filter(r => !r.instrumental && (r.syncedLyrics || r.plainLyrics))
+    // Synced lines from a different-length version would be out of time: show them as plain text instead
+    .map(r => (duration > 40 && r.duration && Math.abs(r.duration - duration) > 8 && r.syncedLyrics
+      ? { ...r, syncedLyrics: null }
+      : r));
   if (usable.length === 0) return null;
   const score = (r: LrcLibRecord) => {
     let s = r.syncedLyrics ? 100 : 0;
@@ -90,8 +100,8 @@ function pickBest(records: LrcLibRecord[], duration: number): LrcLibRecord | nul
 }
 
 async function lookup(song: Song, duration: number): Promise<Lyrics | null> {
-  const title = cleanSongTitle(song.title);
   const artist = firstArtist(song.artistName);
+  const title = cleanSongTitle(song.title, artist);
   if (!title) return null;
 
   // 1. Exact match (fast, uses the song length)
@@ -105,7 +115,6 @@ async function lookup(song: Song, duration: number): Promise<Lyrics | null> {
   const searches = [
     artist ? new URLSearchParams({ track_name: title, artist_name: artist }) : null,
     new URLSearchParams({ q: artist ? `${title} ${artist}` : title }),
-    new URLSearchParams({ track_name: title }),
   ].filter(Boolean) as URLSearchParams[];
 
   for (const params of searches) {
@@ -117,7 +126,8 @@ async function lookup(song: Song, duration: number): Promise<Lyrics | null> {
 }
 
 export function fetchLyrics(song: Song, duration: number): Promise<Lyrics | null> {
-  const key = song.id;
+  // Cache per song and per "length known or not", so a better match is tried once the length arrives
+  const key = `${song.id}|${duration > 40 ? 'len' : 'nolen'}`;
   let pending = cache.get(key);
   if (!pending) {
     pending = lookup(song, duration);

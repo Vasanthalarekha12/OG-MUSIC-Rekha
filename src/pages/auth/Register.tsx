@@ -8,7 +8,7 @@ import {
   getAuthRedirectDestination,
   clearAuthRedirectDestination
 } from '../../services/firebase/authService';
-import { Mail, Lock, User as UserIcon, Eye, EyeOff, AlertCircle, Loader2 } from 'lucide-react';
+import { Mail, Lock, User as UserIcon, Eye, EyeOff, AlertCircle, Loader2, UserPlus, LogIn } from 'lucide-react';
 
 export const Register: React.FC = () => {
   const navigate = useNavigate();
@@ -116,8 +116,8 @@ export const Register: React.FC = () => {
           <img src="/icon-192.png" alt="OG MUSIC" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         </div>
         <Loader2 size={28} className="spin-animation" style={{ color: 'var(--brand-red, #DC2626)', marginBottom: '16px' }} />
-        <p style={{ fontSize: '15px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.85)' }}>
-          {user ? 'Entering OG MUSIC...' : 'Authenticating...'}
+        <p style={{ fontSize: '19px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.85)' }}>
+          {user ? 'Opening…' : 'Loading…'}
         </p>
       </div>
     );
@@ -125,8 +125,8 @@ export const Register: React.FC = () => {
 
   return (
     <AuthLayout
-      title="Create Your Account"
-      subtitle="Join MARUDHAM OG MUSIC for personal favorites, playlists, and tailored recommendations"
+      title="Sign up"
+      subtitle="It is free"
     >
       {/* Error Banner */}
       {displayError && (
@@ -135,17 +135,17 @@ export const Register: React.FC = () => {
           style={{
             backgroundColor: 'rgba(220, 38, 38, 0.12)',
             border: '1px solid rgba(220, 38, 38, 0.35)',
-            borderRadius: '12px',
+            borderRadius: '16px',
             padding: '12px 16px',
             marginBottom: '20px',
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            fontSize: '13px',
+            fontSize: '15px',
             color: '#FCA5A5'
           }}
         >
-          <AlertCircle size={18} style={{ flexShrink: 0 }} />
+          <AlertCircle size={22} style={{ flexShrink: 0 }} />
           <span>{displayError}</span>
         </div>
       )}
@@ -157,20 +157,20 @@ export const Register: React.FC = () => {
             htmlFor="register-name"
             style={{
               display: 'block',
-              fontSize: '13px',
+              fontSize: '15px',
               fontWeight: 600,
               color: 'var(--text-secondary, #A1A1A1)',
               marginBottom: '6px'
             }}
           >
-            Your Name or DJ Handle
+            Name
           </label>
           <div style={{ position: 'relative' }}>
             <UserIcon
-              size={18}
+              size={22}
               style={{
                 position: 'absolute',
-                left: '14px',
+                left: '16px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 color: 'var(--text-muted, #777777)'
@@ -180,17 +180,18 @@ export const Register: React.FC = () => {
               id="register-name"
               type="text"
               autoComplete="name"
-              placeholder="e.g. Master Anirudh"
+              placeholder="Your name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               style={{
                 width: '100%',
                 backgroundColor: 'rgba(255, 255, 255, 0.04)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: '12px',
-                padding: '13px 14px 13px 44px',
+                borderRadius: '16px',
+                padding: '14px 16px 14px 52px',
+                minHeight: '58px',
                 color: '#FFFFFF',
-                fontSize: '16px',
+                fontSize: '18px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}
@@ -212,20 +213,20 @@ export const Register: React.FC = () => {
             htmlFor="register-email"
             style={{
               display: 'block',
-              fontSize: '13px',
+              fontSize: '15px',
               fontWeight: 600,
               color: 'var(--text-secondary, #A1A1A1)',
               marginBottom: '6px'
             }}
           >
-            Email Address
+            Email
           </label>
           <div style={{ position: 'relative' }}>
             <Mail
-              size={18}
+              size={22}
               style={{
                 position: 'absolute',
-                left: '14px',
+                left: '16px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 color: 'var(--text-muted, #777777)'
@@ -243,10 +244,11 @@ export const Register: React.FC = () => {
                 width: '100%',
                 backgroundColor: 'rgba(255, 255, 255, 0.04)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: '12px',
-                padding: '13px 14px 13px 44px',
+                borderRadius: '16px',
+                padding: '14px 16px 14px 52px',
+                minHeight: '58px',
                 color: '#FFFFFF',
-                fontSize: '16px',
+                fontSize: '18px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}
@@ -268,20 +270,20 @@ export const Register: React.FC = () => {
             htmlFor="register-password"
             style={{
               display: 'block',
-              fontSize: '13px',
+              fontSize: '15px',
               fontWeight: 600,
               color: 'var(--text-secondary, #A1A1A1)',
               marginBottom: '6px'
             }}
           >
-            Create Account Password <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>(Min 6 characters)</span>
+            Password <span style={{ fontSize: '14px', color: 'var(--text-muted)' }}>(6 or more)</span>
           </label>
           <div style={{ position: 'relative' }}>
             <Lock
-              size={18}
+              size={22}
               style={{
                 position: 'absolute',
-                left: '14px',
+                left: '16px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 color: 'var(--text-muted, #777777)'
@@ -292,17 +294,18 @@ export const Register: React.FC = () => {
               type={showPassword ? 'text' : 'password'}
               required
               autoComplete="new-password"
-              placeholder="Choose a strong password"
+              placeholder="New password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               style={{
                 width: '100%',
                 backgroundColor: 'rgba(255, 255, 255, 0.04)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: '12px',
-                padding: '13px 44px 13px 44px',
+                borderRadius: '16px',
+                padding: '14px 56px 14px 52px',
+                minHeight: '58px',
                 color: '#FFFFFF',
-                fontSize: '16px',
+                fontSize: '18px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}
@@ -320,20 +323,21 @@ export const Register: React.FC = () => {
               onClick={() => setShowPassword(!showPassword)}
               style={{
                 position: 'absolute',
-                right: '12px',
+                right: '4px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 background: 'transparent',
                 border: 'none',
                 color: 'var(--text-muted, #777777)',
                 cursor: 'pointer',
-                padding: '4px',
+                padding: '13px',
                 display: 'flex',
                 alignItems: 'center'
               }}
               title={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              {showPassword ? <EyeOff size={22} /> : <Eye size={22} />}
             </button>
           </div>
         </div>
@@ -344,20 +348,20 @@ export const Register: React.FC = () => {
             htmlFor="register-confirm-password"
             style={{
               display: 'block',
-              fontSize: '13px',
+              fontSize: '15px',
               fontWeight: 600,
               color: 'var(--text-secondary, #A1A1A1)',
               marginBottom: '6px'
             }}
           >
-            Confirm Password
+            Password again
           </label>
           <div style={{ position: 'relative' }}>
             <Lock
-              size={18}
+              size={22}
               style={{
                 position: 'absolute',
-                left: '14px',
+                left: '16px',
                 top: '50%',
                 transform: 'translateY(-50%)',
                 color: 'var(--text-muted, #777777)'
@@ -368,17 +372,18 @@ export const Register: React.FC = () => {
               type={showPassword ? 'text' : 'password'}
               required
               autoComplete="new-password"
-              placeholder="Confirm chosen password"
+              placeholder="Same password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               style={{
                 width: '100%',
                 backgroundColor: 'rgba(255, 255, 255, 0.04)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: '12px',
-                padding: '13px 14px 13px 44px',
+                borderRadius: '16px',
+                padding: '14px 16px 14px 52px',
+                minHeight: '58px',
                 color: '#FFFFFF',
-                fontSize: '16px',
+                fontSize: '18px',
                 outline: 'none',
                 transition: 'border-color 0.2s, box-shadow 0.2s'
               }}
@@ -404,9 +409,10 @@ export const Register: React.FC = () => {
             backgroundColor: 'var(--brand-red, #DC2626)',
             color: '#FFFFFF',
             border: 'none',
-            borderRadius: '12px',
-            padding: '14px',
-            fontSize: '15px',
+            borderRadius: '16px',
+            padding: '0 20px',
+            minHeight: '58px',
+            fontSize: '19px',
             fontWeight: 700,
             cursor: loading ? 'not-allowed' : 'pointer',
             display: 'flex',
@@ -420,11 +426,14 @@ export const Register: React.FC = () => {
         >
           {loading ? (
             <>
-              <Loader2 size={18} className="spin-animation" />
-              <span>Creating Your Profile...</span>
+              <Loader2 size={22} className="spin-animation" />
+              <span>Signing up…</span>
             </>
           ) : (
-            'Create Account'
+            <>
+              <UserPlus size={24} />
+              <span>Sign up</span>
+            </>
           )}
         </button>
       </form>
@@ -437,13 +446,13 @@ export const Register: React.FC = () => {
           gap: '16px',
           margin: '22px 0 18px',
           color: 'var(--text-muted, #777777)',
-          fontSize: '12px',
+          fontSize: '14px',
           textTransform: 'uppercase',
           letterSpacing: '1px'
         }}
       >
         <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(255, 255, 255, 0.08)' }} />
-        <span>Or Continue With</span>
+        <span>or</span>
         <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(255, 255, 255, 0.08)' }} />
       </div>
 
@@ -457,10 +466,11 @@ export const Register: React.FC = () => {
           width: '100%',
           backgroundColor: 'rgba(255, 255, 255, 0.06)',
           border: '1px solid rgba(255, 255, 255, 0.12)',
-          borderRadius: '12px',
-          padding: '13px',
+          borderRadius: '16px',
+          padding: '0 16px',
+          minHeight: '56px',
           color: '#FFFFFF',
-          fontSize: '14px',
+          fontSize: '17px',
           fontWeight: 600,
           cursor: googleLoading ? 'not-allowed' : 'pointer',
           display: 'flex',
@@ -472,9 +482,9 @@ export const Register: React.FC = () => {
         }}
       >
         {googleLoading ? (
-          <Loader2 size={18} className="spin-animation" />
+          <Loader2 size={22} className="spin-animation" />
         ) : (
-          <svg width="18" height="18" viewBox="0 0 24 24">
+          <svg width="22" height="22" viewBox="0 0 24 24">
             <path
               fill="#4285F4"
               d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -493,24 +503,32 @@ export const Register: React.FC = () => {
             />
           </svg>
         )}
-        <span>Sign up with Google</span>
+        <span>Google</span>
       </button>
 
       {/* Navigation to Login */}
-      <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary, #A1A1A1)' }}>
-        Already have an account?{' '}
+      <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '16px', color: 'var(--text-secondary, #A1A1A1)' }}>
+        Have an account?
         <Link
           to="/login"
           state={location.state}
+          className="hover-lift"
           style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '10px',
+            minHeight: '56px',
+            marginTop: '10px',
+            borderRadius: '16px',
+            border: '2px solid rgba(255, 255, 255, 0.18)',
             color: '#FFFFFF',
-            fontWeight: 700,
-            textDecoration: 'none',
-            marginLeft: '4px',
-            borderBottom: '1px solid var(--brand-red, #DC2626)'
+            fontWeight: 800,
+            fontSize: '18px',
+            textDecoration: 'none'
           }}
         >
-          Sign In
+          <LogIn size={22} /> Sign in
         </Link>
       </div>
     </AuthLayout>

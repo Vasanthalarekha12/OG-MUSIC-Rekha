@@ -48,6 +48,7 @@ export interface RoomControlCommand {
   song?: Song;
   songs?: Song[];
   index?: number;
+  itemId?: string; // queue item id for JUMP
   position?: number;
   createdAt: number;
 }

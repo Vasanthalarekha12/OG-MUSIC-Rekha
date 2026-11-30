@@ -52,7 +52,9 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const lockStyle: React.CSSProperties = isControlLocked ? { opacity: 0.4, cursor: 'not-allowed' } : {};
 
   // Lyrics are on by default; the choice is remembered
-  const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem(LYRICS_PREF_KEY) !== 'off');
+  const [showLyrics, setShowLyrics] = useState(() => {
+    try { return localStorage.getItem(LYRICS_PREF_KEY) !== 'off'; } catch { return true; }
+  });
   const toggleLyrics = (on: boolean) => {
     setShowLyrics(on);
     try { localStorage.setItem(LYRICS_PREF_KEY, on ? 'on' : 'off'); } catch { /* storage full/blocked */ }

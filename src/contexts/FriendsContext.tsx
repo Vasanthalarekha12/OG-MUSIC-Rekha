@@ -112,11 +112,17 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
     setRemoteControlSender((request: RemoteControlRequest) => {
+      // Long lists: send a 50-song window around the tapped song so the right one plays
+      let req = request;
+      if (req.action === 'PLAY_LIST' && req.songs.length > 50) {
+        const start = Math.max(0, Math.min(req.index - 10, req.songs.length - 50));
+        req = { action: 'PLAY_LIST', songs: req.songs.slice(start, start + 50), index: req.index - start };
+      }
       const command: RoomControlCommand = {
-        ...request,
+        ...req,
         id: `${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         by: user.id,
-        byName: user.displayName || user.email.split('@')[0],
+        byName: user.displayName || (user.email || 'Friend').split('@')[0],
         createdAt: Date.now(),
       };
       friendsService.sendControlCommand(roomIdForControl, command).catch(() => {
@@ -361,70 +367,66 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   // 5e. Shared control (host side): carry out commands sent by members the host allowed to control.
   // The host's player does the work, so the normal broadcast keeps everyone in sync.
-  const lastControlCommandIdRef = useRef<string | null | undefined>(undefined);
+  // Commands arrive as a queue: each runs exactly once, in order, and is then deleted.
+  const hostRoomId = isHost ? activeRoom?.id : undefined;
   useEffect(() => {
-    if (!isHost || !activeRoom) {
-      lastControlCommandIdRef.current = undefined;
-      return;
-    }
-    const cmd = activeRoom.controlCommand;
-    // First snapshot after (re)opening the room: remember the last command, never replay it
-    if (lastControlCommandIdRef.current === undefined) {
-      lastControlCommandIdRef.current = cmd?.id ?? null;
-      return;
-    }
-    if (!cmd || cmd.id === lastControlCommandIdRef.current) return;
-    lastControlCommandIdRef.current = cmd.id;
-    if (Date.now() - (cmd.createdAt || 0) > 30000) return;
-    if (!activeRoom.participants?.[cmd.by]?.canControl) return;
-
-    const p = playerRef.current;
-    switch (cmd.action) {
-      case 'PLAY_SONG':
-        if (cmd.song) {
-          p.play(cmd.song);
-          showToast(`${cmd.byName} played “${cmd.song.title}”`, 'info');
+    if (!hostRoomId) return;
+    return friendsService.subscribeToControlCommands(hostRoomId, (cmd) => {
+      const room = activeRoomRef.current;
+      // Only members who still have permission (and are still in the room)
+      if (!room?.participants?.[cmd.by]?.canControl) return;
+      const p = playerRef.current;
+      switch (cmd.action) {
+        case 'PLAY_SONG':
+          if (cmd.song) {
+            p.play(cmd.song);
+            showToast(`${cmd.byName} played “${cmd.song.title}”`, 'info');
+          }
+          break;
+        case 'PLAY_LIST':
+          if (cmd.songs?.length) {
+            const idx = Math.min(Math.max(cmd.index ?? 0, 0), cmd.songs.length - 1);
+            p.playList(cmd.songs, idx);
+            showToast(`${cmd.byName} played “${cmd.songs[idx].title}”`, 'info');
+          }
+          break;
+        case 'PAUSE':
+          if (p.isPlaying) p.pause();
+          break;
+        case 'RESUME':
+          if (!p.isPlaying) p.togglePlay();
+          break;
+        case 'NEXT':
+          p.next();
+          break;
+        case 'PREVIOUS':
+          p.previous();
+          break;
+        case 'SEEK':
+          if (typeof cmd.position === 'number') p.seek(cmd.position);
+          break;
+        case 'ADD_TO_QUEUE':
+          if (cmd.song) {
+            p.addToQueue(cmd.song);
+            showToast(`${cmd.byName} added “${cmd.song.title}”`, 'info');
+          }
+          break;
+        case 'PLAY_NEXT':
+          if (cmd.song) {
+            p.playNext(cmd.song);
+            showToast(`${cmd.byName} added “${cmd.song.title}” to play next`, 'info');
+          }
+          break;
+        case 'JUMP': {
+          // Find the song by its queue id: the host's queue may have shifted since the tap
+          const byId = cmd.itemId ? p.queue.findIndex(q => q.id === cmd.itemId) : -1;
+          const target = byId >= 0 ? byId : cmd.index;
+          if (typeof target === 'number' && target >= 0) p.jumpToQueue(target);
+          break;
         }
-        break;
-      case 'PLAY_LIST':
-        if (cmd.songs?.length) {
-          const idx = Math.min(Math.max(cmd.index ?? 0, 0), cmd.songs.length - 1);
-          p.playList(cmd.songs, idx);
-          showToast(`${cmd.byName} played “${cmd.songs[idx].title}”`, 'info');
-        }
-        break;
-      case 'PAUSE':
-        if (p.isPlaying) p.pause();
-        break;
-      case 'RESUME':
-        if (!p.isPlaying) p.togglePlay();
-        break;
-      case 'NEXT':
-        p.next();
-        break;
-      case 'PREVIOUS':
-        p.previous();
-        break;
-      case 'SEEK':
-        if (typeof cmd.position === 'number') p.seek(cmd.position);
-        break;
-      case 'ADD_TO_QUEUE':
-        if (cmd.song) {
-          p.addToQueue(cmd.song);
-          showToast(`${cmd.byName} added “${cmd.song.title}”`, 'info');
-        }
-        break;
-      case 'PLAY_NEXT':
-        if (cmd.song) {
-          p.playNext(cmd.song);
-          showToast(`${cmd.byName} added “${cmd.song.title}” to play next`, 'info');
-        }
-        break;
-      case 'JUMP':
-        if (typeof cmd.index === 'number') p.jumpToQueue(cmd.index);
-        break;
-    }
-  }, [isHost, activeRoom?.controlCommand?.id]);
+      }
+    });
+  }, [hostRoomId]);
 
   // 6. LISTENER RECONCILIATION: follow the host's authoritative state
   const lastAppliedTrackKeyRef = useRef<string | null>(null);
@@ -720,6 +722,26 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
     await friendsService.setParticipantControl(activeRoom.id, user.id, participantId, allowed);
   };
+
+  // Fewer taps: people already on the host's friends list are let in automatically;
+  // only strangers need the host's ✓ / ✗.
+  const autoAdmittedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isHost || !activeRoom || !user || friends.length === 0) return;
+    const friendIds = new Set(friends.map(f => f.id));
+    for (const req of pendingRequests) {
+      if (req.status !== 'pending' || req.roomId !== activeRoom.id) continue;
+      if (!friendIds.has(req.userId) || autoAdmittedRef.current.has(req.id)) continue;
+      autoAdmittedRef.current.add(req.id);
+      friendsService.respondToRequest(req, user, true)
+        .then(updatedRoom => {
+          if (updatedRoom) setActiveRoom(updatedRoom);
+          setPendingRequests(prev => prev.filter(r => r.id !== req.id));
+          showToast(`${req.userDisplayName || 'Your friend'} joined`, 'success');
+        })
+        .catch(() => { autoAdmittedRef.current.delete(req.id); });
+    }
+  }, [isHost, activeRoom?.id, user, friends, pendingRequests]);
 
   const sendRoomMessage = async (text: string): Promise<void> => {
     if (!activeRoom || !user) return;
