@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import ogLogo from '../../assets/brand/og-music-logo-transparent.png';
 import shardsData from './shards-data.json';
 import { titleCardAudio } from './TitleCardAudio';
+import { Volume2, VolumeX } from 'lucide-react';
 import './cinematic-loader.css';
 
 export interface CinematicBrandLoaderProps {
@@ -9,6 +10,7 @@ export interface CinematicBrandLoaderProps {
   onFinish?: () => void;
   minDisplayTimeMs?: number;
   maxTimeoutMs?: number;
+  /** @deprecated The intro no longer offers a skip control; kept so existing callers still compile. */
   showSkipButton?: boolean;
   forcePhase?: LoaderPhase;
   replayKey?: number | string;
@@ -64,7 +66,6 @@ export const CinematicBrandLoader: React.FC<CinematicBrandLoaderProps> = ({
   onFinish,
   minDisplayTimeMs = 3800,
   maxTimeoutMs = 5200,
-  showSkipButton = true,
   forcePhase,
   replayKey,
 }) => {
@@ -104,11 +105,6 @@ export const CinematicBrandLoader: React.FC<CinematicBrandLoaderProps> = ({
     onFinish?.();
   }, [onFinish]);
 
-  const triggerSkip = useCallback(() => {
-    titleCardAudio.stop();
-    setPhase('exit');
-  }, []);
-
   const toggleSound = useCallback(() => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
@@ -138,18 +134,14 @@ export const CinematicBrandLoader: React.FC<CinematicBrandLoaderProps> = ({
     }
   }, [forcePhase]);
 
-  // Keyboard shortcuts: Escape to skip intro, M to toggle sound
+  // Keyboard shortcut: M toggles the title-card sound
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        triggerSkip();
-      } else if (e.key === 'm' || e.key === 'M') {
-        toggleSound();
-      }
+      if (e.key === 'm' || e.key === 'M') toggleSound();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [triggerSkip, toggleSound]);
+  }, [toggleSound]);
 
   // Main Choreography Timeline
   useEffect(() => {
@@ -603,51 +595,33 @@ export const CinematicBrandLoader: React.FC<CinematicBrandLoaderProps> = ({
         </div>
       </div>
 
-      {/* Subtitle / Status Panel */}
-      <div 
+      {/* Footer: one centered line of brand type over a hairline progress meter */}
+      <div
         className="cinematic-status-panel"
-        style={{
-          opacity: phase === 'settled' || isExiting ? 0 : 1,
-        }}
+        style={{ opacity: phase === 'settled' || isExiting ? 0 : 1 }}
+        aria-hidden="true"
       >
         <div className="cinematic-tagline">
-          <span>MARUDHAM OG MUSIC</span>
+          <span>Marudham OG Music</span>
           <span className="cinematic-tagline-dot" />
-          <span>CINEMATIC AUDIO</span>
+          <span>Cinematic Audio</span>
         </div>
-
-        {/* Precision Progress Bar */}
         <div className="cinematic-meter-track">
-          <div
-            className="cinematic-meter-fill"
-            style={{
-              width: `${progress}%`,
-            }}
-          />
+          <div className="cinematic-meter-fill" style={{ width: `${progress}%` }} />
         </div>
       </div>
 
-      {/* Sound Toggle Button (Handles browser autoplay restrictions elegantly) */}
+      {/* Sound toggle: a quiet icon button in the top corner, clear of the brand footer */}
       <button
         type="button"
         onClick={toggleSound}
         className="cinematic-sound-btn"
-        aria-label={isMuted ? "Unmute title-card soundtrack" : "Mute title-card soundtrack"}
+        aria-label={isMuted || audioBlocked ? 'Turn intro sound on' : 'Turn intro sound off'}
+        aria-pressed={!(isMuted || audioBlocked)}
+        title={isMuted || audioBlocked ? 'Sound off (M)' : 'Sound on (M)'}
       >
-        {isMuted || audioBlocked ? "Sound: Off [M]" : "Sound: On [M]"}
+        {isMuted || audioBlocked ? <VolumeX size={18} strokeWidth={1.8} /> : <Volume2 size={18} strokeWidth={1.8} />}
       </button>
-
-      {/* Skip Button for quick testing & power users */}
-      {showSkipButton && (
-        <button
-          type="button"
-          onClick={triggerSkip}
-          className="cinematic-skip-btn"
-          aria-label="Skip introductory animation"
-        >
-          Skip Intro [ESC]
-        </button>
-      )}
     </div>
   );
 };

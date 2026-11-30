@@ -447,3 +447,148 @@ input {
   /* Older browsers: fall back to the classic viewport unit */
   .og-fallback-vh { height: 100vh; }
 }
+
+/* ---------------- Home hero: minimal, one screen, search-first ---------------- */
+.og-home-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 36px);
+  margin-bottom: clamp(28px, 4vw, 40px);
+  border-radius: 24px;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(220, 38, 38, 0.16) 0%, transparent 55%),
+    var(--surface, #111);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  max-width: 760px;
+}
+.og-home-hero__greeting {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.og-home-hero__title {
+  margin: 0 0 4px;
+  font-size: clamp(1.6rem, 6.2vw, 2.4rem);
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.og-home-hero__search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 6px 0 16px;
+  border-radius: 14px;
+  background: var(--surface-elevated, #1a1a1a);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.og-home-hero__search:focus-within {
+  border-color: rgba(239, 68, 68, 0.6);
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.12);
+}
+.og-home-hero__search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 16px; /* 16px stops iOS zoom-on-focus */
+}
+.og-home-hero__search input::placeholder { color: var(--text-muted); }
+.og-home-hero__search input::-webkit-search-cancel-button { display: none; }
+.og-home-hero__search-go {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--brand-red);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.og-home-hero__card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 12px 10px 10px;
+  border-radius: 16px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.og-home-hero__card:hover { background: rgba(255, 255, 255, 0.07); }
+.og-home-hero__card:active { transform: scale(0.985); }
+.og-home-hero__card > div:first-child { flex-shrink: 0; }
+.og-home-hero__card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.og-home-hero__card-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brand-red);
+}
+.og-home-hero__card-title,
+.og-home-hero__card-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.og-home-hero__card-title { font-size: 1rem; font-weight: 700; color: var(--text-primary); }
+.og-home-hero__card-sub { font-size: 0.85rem; color: var(--text-secondary); }
+.og-home-hero__card-play {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--brand-red);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.35);
+}
+.og-home-hero__chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 calc(clamp(20px, 4vw, 36px) * -1);
+  padding: 2px clamp(20px, 4vw, 36px);
+  -webkit-overflow-scrolling: touch;
+}
+.og-home-hero__chips::-webkit-scrollbar { display: none; }
+.og-home-hero__chip {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.og-home-hero__chip:hover,
+.og-home-hero__chip:focus-visible {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.4);
+}

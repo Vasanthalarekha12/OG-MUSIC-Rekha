@@ -3,10 +3,8 @@ import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Users,
   Radio,
-  Share2,
   Copy,
   Check,
-  UserCheck,
   UserPlus,
   Trash2,
   Volume2,
@@ -19,6 +17,16 @@ import {
   MessageCircle,
   Mail,
   X,
+  Pause,
+  Play,
+  Hand,
+  Search,
+  SlidersHorizontal,
+  SkipBack,
+  SkipForward,
+  Hourglass,
+  ListMusic,
+  Send,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFriends } from '../../contexts/FriendsContext';
@@ -48,17 +56,18 @@ export const Friends = () => {
     activeRoom,
     isHost,
     isSynced,
-    syncDrift,
+    canControl,
+    hasAskedForControl,
+    controlRequests,
+    askForControl,
+    cancelControlAsk,
+    setMemberControl,
     friends,
     pendingRequests,
-    sentInvitations,
-    inviteLink,
     createRoom,
     endActiveRoom,
     leaveActiveRoom,
     kickParticipant,
-    generateNewInvite,
-    revokeInvite,
     copyInviteLink,
     shareOnWhatsApp,
     joinRoomSession,
@@ -92,7 +101,7 @@ export const Friends = () => {
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'room' | 'friends' | 'requests' | 'invite'>('room');
+  const [activeTab, setActiveTab] = useState<'room' | 'friends'>('room');
   const [copied, setCopied] = useState(false);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [guestInvite, setGuestInvite] = useState<RoomInvitation | null>(null);
@@ -551,854 +560,450 @@ export const Friends = () => {
     );
   }
 
+  const participantsList = activeRoom ? Object.values(activeRoom.participants || {}) : [];
+  const isOnline = (lastHeartbeat?: number) => Date.now() - (lastHeartbeat || 0) < 30000;
+  const friendBadgeCount = incomingFriendRequests.length;
+  const roomBadgeCount = isHost ? pendingRequests.length + controlRequests.length : 0;
+
+  /** One simple word + icon describing what the music is doing right now. */
+  const renderPlayState = () => {
+    if (!activeRoom?.currentTrack) return null;
+    const pill = (color: string, icon: React.ReactNode, text: string) => (
+      <span className="fr-state-pill" style={{ color, borderColor: color }}>{icon} {text}</span>
+    );
+    if (activeRoom.playbackState === 'paused') return pill('#cbd5e1', <Pause size={16} />, 'Paused');
+    switch (player.playbackVerifiedState) {
+      case 'PLAYING':
+        return !isHost && !isSynced
+          ? pill('#facc15', <RefreshCw size={16} />, 'Catching up…')
+          : pill('#4ade80', <Volume2 size={16} />, 'Playing');
+      case 'FAILED':
+        return isHost
+          ? pill('#ef4444', <AlertCircle size={16} />, 'Cannot play this song')
+          : (
+            <button type="button" className="fr-big-btn fr-big-btn-red" onClick={() => player.unlockAudio()}>
+              <Volume2 size={22} /> Tap to hear
+            </button>
+          );
+      default:
+        return pill('#38bdf8', <RefreshCw size={16} className="animate-spin" />, 'Loading…');
+    }
+  };
+
+  const yesNoButtons = (onYes: () => void, onNo: () => void, yesLabel = 'Yes', noLabel = 'No') => (
+    <div className="fr-yes-no">
+      <button type="button" className="fr-round-btn fr-round-yes" onClick={onYes} aria-label={yesLabel} title={yesLabel}>
+        <Check size={26} strokeWidth={3} />
+      </button>
+      <button type="button" className="fr-round-btn fr-round-no" onClick={onNo} aria-label={noLabel} title={noLabel}>
+        <X size={26} strokeWidth={3} />
+      </button>
+    </div>
+  );
+
+  const avatar = (name?: string, photo?: string, size = 44) => (
+    <div className="participant-avatar" style={{ width: size, height: size, fontSize: size * 0.4, flexShrink: 0 }}>
+      {photo ? (
+        <img src={photo} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+      ) : (
+        (name || 'U').charAt(0).toUpperCase()
+      )}
+    </div>
+  );
+
   return (
     <div className="friends-page-container">
-      {/* Hero Banner */}
-      <div className="friends-hero-banner">
-        <h1 className="friends-hero-title">
-          <Users size={32} color="var(--brand-red, #dc2626)" /> Friends — Listen Together
-        </h1>
-        <p className="friends-hero-subtitle">
-          Real-time synchronized listening room with approved friends. Play, pause, seek, and groove together in sync.
-        </p>
-      </div>
-
-      {/* Tabs */}
-      <div className="friends-nav-tabs">
+      {/* Two big tabs */}
+      <div className="friends-nav-tabs fr-tabs">
         <button
           type="button"
           className={`friends-tab-btn ${activeTab === 'room' ? 'active' : ''}`}
           onClick={() => setActiveTab('room')}
         >
-          <Radio size={16} /> Listen Together
-          {activeRoom && <span className="status-pulse-dot" style={{ width: '6px', height: '6px' }} />}
+          <Headphones size={22} /> Listen Together
+          {activeRoom && <span className="status-pulse-dot" style={{ width: '8px', height: '8px' }} />}
+          {roomBadgeCount > 0 && <span className="friends-badge" style={{ background: 'var(--brand-red)' }}>{roomBadgeCount}</span>}
         </button>
-
         <button
           type="button"
           className={`friends-tab-btn ${activeTab === 'friends' ? 'active' : ''}`}
           onClick={() => setActiveTab('friends')}
         >
-          <UserCheck size={16} /> My Friends
-          <span className="friends-badge">{friends.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`friends-tab-btn ${activeTab === 'requests' ? 'active' : ''}`}
-          onClick={() => setActiveTab('requests')}
-        >
-          <UserPlus size={16} /> Incoming Requests
-          {pendingRequests.length + incomingFriendRequests.length > 0 && (
-            <span className="friends-badge" style={{ background: 'var(--brand-red)' }}>
-              {pendingRequests.length + incomingFriendRequests.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className={`friends-tab-btn ${activeTab === 'invite' ? 'active' : ''}`}
-          onClick={() => setActiveTab('invite')}
-        >
-          <Share2 size={16} /> Share Invitation
+          <Users size={22} /> Friends
+          {friendBadgeCount > 0 && <span className="friends-badge" style={{ background: 'var(--brand-red)' }}>{friendBadgeCount}</span>}
         </button>
       </div>
 
-      {/* TAB 1: LISTEN TOGETHER (ACTIVE ROOM / CREATE ROOM) */}
-      {activeTab === 'room' && (
-        <div className="friends-grid-layout two-col">
-          {/* Main Room Card */}
-          <div className={`friends-card ${activeRoom ? 'active-room-box' : ''}`}>
-            <div className="friends-card-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                {activeRoom && (
-                  <div className="participant-avatar" style={{ width: '44px', height: '44px', fontSize: '1.1rem', flexShrink: 0 }}>
-                    {activeRoom.hostPhotoURL ? (
-                      <img src={activeRoom.hostPhotoURL} alt={activeRoom.hostName} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                    ) : (
-                      activeRoom.hostName ? activeRoom.hostName.charAt(0).toUpperCase() : 'H'
-                    )}
-                  </div>
-                )}
-                <div>
-                  <h2 className="friends-card-title">
-                    <Radio size={20} color="var(--brand-red)" />
-                    {activeRoom ? activeRoom.name : 'Start a Listening Session'}
-                  </h2>
-                  {activeRoom && (
-                    <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                      {isHost ? (
-                        <span>You are hosting this session (Authoritative Controller)</span>
-                      ) : (
-                        <span>Hosted by <strong style={{ color: '#fff' }}>{activeRoom.hostName || 'Room Host'}</strong></span>
-                      )}
-                    </p>
-                  )}
-                </div>
-              </div>
-              {activeRoom && (
-                <div className="active-room-status-badge">
-                  <span className="status-pulse-dot" /> LIVE SESSION
-                </div>
-              )}
-            </div>
-
-            {activeRoom ? (
-              <>
-                {/* Mobile Autoplay Primer / Audio Unlock Banner */}
-                {!isHost && !player.isAudioUnlocked && (
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                    background: 'linear-gradient(135deg, rgba(220, 38, 38, 0.25) 0%, rgba(185, 28, 28, 0.15) 100%)',
-                    border: '1px solid rgba(239, 68, 68, 0.4)',
-                    borderRadius: '12px',
-                    padding: '12px 16px',
-                    boxShadow: '0 4px 16px rgba(220, 38, 38, 0.15)'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <Volume2 size={22} color="#f87171" />
-                      <div>
-                        <p style={{ margin: 0, fontWeight: 700, fontSize: '0.88rem', color: '#fff' }}>Enable Synchronized Audio</p>
-                        <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#cbd5e1' }}>Tap once to authorize mobile Safari & Chrome background audio playback</p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="og-btn-primary hover-lift"
-                      style={{ padding: '8px 16px', fontSize: '0.82rem', whiteSpace: 'nowrap' }}
-                      onClick={() => player.unlockAudio()}
-                    >
-                      Enable Room Audio
-                    </button>
-                  </div>
-                )}
-
-                {/* Live Role Badge */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', width: '100%', minWidth: 0, boxSizing: 'border-box' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' }}>
-                    {isHost ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 700, color: '#f59e0b', background: 'rgba(245,158,11,0.15)', padding: '4px 10px', borderRadius: '8px', whiteSpace: 'nowrap' }}>
-                        <Crown size={14} /> HOST CONTROLLER
-                      </span>
-                    ) : (
-                      <>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 700, color: '#38bdf8', background: 'rgba(56,189,248,0.15)', padding: '4px 10px', borderRadius: '8px', whiteSpace: 'nowrap' }}>
-                          <Headphones size={14} /> LISTENER ({isSynced ? 'SYNCED' : `DRIFT ±${syncDrift}s`})
-                        </span>
-                        {!player.isPlaying && activeRoom.playbackState === 'playing' && (
-                          <button
-                            type="button"
-                            className="og-btn-primary hover-lift"
-                            style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                            onClick={() => player.unlockAudio()}
-                          >
-                            <Volume2 size={13} /> Tap to Sync Audio
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {isHost ? (
-                    <button type="button" className="og-btn-danger" onClick={endActiveRoom} style={{ flexShrink: 0 }}>
-                      <LogOut size={14} /> End Room
-                    </button>
-                  ) : (
-                    <button type="button" className="og-btn-danger" onClick={leaveActiveRoom} style={{ flexShrink: 0 }}>
-                      <LogOut size={14} /> Leave Room
-                    </button>
-                  )}
-                </div>
-
-                {/* Local Volume Control for Participants */}
-                {!isHost && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <Volume2 size={16} color="var(--brand-red)" />
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', fontWeight: 600 }}>My Volume</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.01"
-                      value={player.volume}
-                      onChange={(e) => player.setVolume(parseFloat(e.target.value))}
-                      style={{ flex: 1, accentColor: 'var(--brand-red, #ff1616)', cursor: 'pointer' }}
-                    />
-                    <span style={{ fontSize: '0.8rem', color: '#fff', width: '36px', textAlign: 'right', fontWeight: 700 }}>
-                      {Math.round(player.volume * 100)}%
-                    </span>
-                  </div>
-                )}
-
-                {/* Shared Playing Track */}
-                <div>
-                  <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700 }}>
-                    Now Playing in Room
-                  </span>
-                  {activeRoom.currentTrack ? (
-                    <div className="shared-track-preview" style={{ marginTop: '8px' }}>
-                      <img
-                        src={activeRoom.currentTrack.coverUrl || '/placeholder.png'}
-                        alt={activeRoom.currentTrack.title}
-                        className="shared-track-cover"
-                      />
-                      <div className="shared-track-info" style={{ flex: 1, minWidth: 0 }}>
-                        <p className="shared-track-title">{activeRoom.currentTrack.title}</p>
-                        <p className="shared-track-artist">{activeRoom.currentTrack.artistName}</p>
-                        
-                        {/* Live Synchronized Progress Bar */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                          <span>{formatDuration(player.currentTime)}</span>
-                          <div style={{ flex: 1, height: '4px', background: 'rgba(255,255,255,0.1)', borderRadius: '2px', overflow: 'hidden' }}>
-                            <div style={{
-                              width: `${(player.duration > 0 || activeRoom.currentTrack.duration) ? Math.min(100, (player.currentTime / (player.duration || activeRoom.currentTrack.duration || 1)) * 100) : 0}%`,
-                              height: '100%',
-                              background: 'var(--brand-red)',
-                              transition: 'width 0.2s linear'
-                            }} />
-                          </div>
-                          <span>{formatDuration(player.duration || activeRoom.currentTrack.duration || 0)}</span>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                          {(() => {
-                            if (isHost) {
-                              switch (player.playbackVerifiedState) {
-                                case 'PLAYING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#4ade80', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <Volume2 size={13} /> Broadcasting in Sync (Verified)
-                                    </span>
-                                  );
-                                case 'BUFFERING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#facc15', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <RefreshCw size={13} /> Buffering Audio Stream...
-                                    </span>
-                                  );
-                                case 'SOURCE_RESOLVING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <RefreshCw size={13} /> Resolving Audio Source...
-                                    </span>
-                                  );
-                                case 'SOURCE_READY':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <Check size={13} /> Stream Ready
-                                    </span>
-                                  );
-                                case 'PAUSED':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      ⏸️ Room Paused by You
-                                    </span>
-                                  );
-                                case 'FAILED':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <AlertCircle size={13} /> Stream Error (Tap track to retry)
-                                    </span>
-                                  );
-                                default:
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-                                      Track Selected
-                                    </span>
-                                  );
-                              }
-                            } else {
-                              if (activeRoom.playbackState === 'paused') {
-                                return (
-                                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                    ⏸️ Paused by Host
-                                  </span>
-                                );
-                              }
-                              if (!player.isAudioUnlocked) {
-                                return (
-                                  <span style={{ fontSize: '0.78rem', color: '#f87171', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                    <AlertCircle size={13} /> Audio Locked — Tap "Enable Room Audio"
-                                  </span>
-                                );
-                              }
-                              switch (player.playbackVerifiedState) {
-                                case 'PLAYING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#4ade80', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <Volume2 size={13} /> Playing in Verified Sync ({isSynced ? 'In Sync' : `Drift ±${syncDrift}s`})
-                                    </span>
-                                  );
-                                case 'BUFFERING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#facc15', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <RefreshCw size={13} /> Buffering Stream...
-                                    </span>
-                                  );
-                                case 'SOURCE_RESOLVING':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <RefreshCw size={13} /> Resolving Track Stream...
-                                    </span>
-                                  );
-                                case 'SOURCE_READY':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <Check size={13} /> Ready to Play
-                                    </span>
-                                  );
-                                case 'FAILED':
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                      <AlertCircle size={13} /> Autoplay Blocked
-                                      <button
-                                        type="button"
-                                        onClick={() => player.unlockAudio()}
-                                        style={{ background: '#ef4444', color: '#fff', border: 'none', borderRadius: '4px', padding: '2px 8px', fontSize: '0.72rem', cursor: 'pointer', marginLeft: '6px' }}
-                                      >
-                                        Tap to Play
-                                      </button>
-                                    </span>
-                                  );
-                                default:
-                                  return (
-                                    <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-                                      Waiting for stream...
-                                    </span>
-                                  );
-                              }
-                            }
-                          })()}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="now-playing-placeholder">
-                      <Music2 size={24} style={{ margin: '0 auto 6px', display: 'block' }} />
-                      {isHost ? 'Play any song to start broadcasting to your listeners!' : 'Waiting for host to pick a song...'}
-                    </div>
-                  )}
-                </div>
-
-                {/* Host Controlled Room Queue */}
-                {activeRoom.queue && activeRoom.queue.length > 0 && (
-                  <div style={{ marginTop: '16px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700 }}>
-                        Room Queue ({activeRoom.queue.length} songs) • Host Controlled
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto', paddingRight: '4px' }}>
-                      {activeRoom.queue.map((item, idx) => {
-                        const isCurrent = idx === (activeRoom.queueIndex ?? 0);
-                        return (
-                          <div
-                            key={item.id || idx}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              padding: '8px 12px',
-                              background: isCurrent ? 'rgba(220,38,38,0.18)' : 'rgba(255,255,255,0.03)',
-                              border: isCurrent ? '1px solid rgba(220,38,38,0.4)' : '1px solid rgba(255,255,255,0.05)',
-                              borderRadius: '8px',
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isCurrent ? 'var(--brand-red)' : 'var(--text-muted)', width: '18px', textAlign: 'center' }}>
-                                {isCurrent ? '▶' : idx + 1}
-                              </span>
-                              <img
-                                src={item.song.coverUrl || '/placeholder.png'}
-                                alt={item.song.title}
-                                style={{ width: '32px', height: '32px', borderRadius: '4px', objectFit: 'cover' }}
-                              />
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <p style={{ margin: 0, fontSize: '0.82rem', fontWeight: 600, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {item.song.title}
-                                </p>
-                                <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {item.song.artistName}
-                                </p>
-                              </div>
-                            </div>
-                            {isCurrent ? (
-                              <span style={{ fontSize: '0.68rem', color: 'var(--brand-red)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>
-                                Playing Now
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                                {formatDuration(item.song.duration || 0)}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Participants */}
-                <div>
-                  {/* Real Multi-User Participant Metrics */}
-                  {(() => {
-                    const participantsList = Object.values(activeRoom.participants || {});
-                    const acceptedMembersCount = participantsList.length;
-                    const onlineMembersCount = participantsList.filter(p => Date.now() - (p.lastHeartbeat || 0) < 30000).length;
-                    const playingMembersCount = participantsList.filter(p => {
-                      const isOnline = Date.now() - (p.lastHeartbeat || 0) < 30000;
-                      if (!isOnline) return false;
-                      if (p.role === 'host') {
-                        return activeRoom.playbackState === 'playing' && player.playbackVerifiedState === 'PLAYING';
-                      }
-                      return p.playbackState === 'playing';
-                    }).length;
-                    const inAudioSyncCount = participantsList.filter(p => {
-                      const isOnline = Date.now() - (p.lastHeartbeat || 0) < 30000;
-                      if (!isOnline) return false;
-                      if (p.role === 'host') {
-                        return activeRoom.playbackState === 'playing';
-                      }
-                      return p.playbackState === 'playing';
-                    }).length;
-
-                    return (
-                      <>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(95px, 1fr))', gap: '8px', margin: '4px 0 12px' }}>
-                          <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '8px 10px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Accepted</div>
-                            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#fff' }}>{acceptedMembersCount} / {activeRoom.maxCapacity || 10}</div>
-                          </div>
-                          <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '8px 10px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Online Now</div>
-                            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#22c55e', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                              <span className="status-pulse-dot" style={{ width: '6px', height: '6px', background: '#22c55e' }} />
-                              {onlineMembersCount}
-                            </div>
-                          </div>
-                          <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '8px 10px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Currently Playing</div>
-                            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#4ade80' }}>{playingMembersCount}</div>
-                          </div>
-                          <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '8px 10px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>In Audio Sync</div>
-                            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#38bdf8' }}>{inAudioSyncCount}</div>
-                          </div>
-                          {isHost && (
-                            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '8px 10px', textAlign: 'center' }}>
-                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Pending</div>
-                              <div style={{ fontSize: '0.95rem', fontWeight: 700, color: pendingRequests.length > 0 ? '#ef4444' : '#94a3b8' }}>{pendingRequests.length}</div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="participants-grid">
-                          {participantsList.map((p) => {
-                            const isOnline = Date.now() - (p.lastHeartbeat || 0) < 30000;
-                            return (
-                              <div key={p.id} className="participant-chip">
-                                <div className="participant-left">
-                                  <div className="participant-avatar" style={{ position: 'relative' }}>
-                                    {p.photoURL ? (
-                                      <img src={p.photoURL} alt={p.displayName} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                                    ) : (
-                                      p.displayName ? p.displayName.charAt(0).toUpperCase() : 'U'
-                                    )}
-                                    <span style={{
-                                      position: 'absolute',
-                                      bottom: '-2px',
-                                      right: '-2px',
-                                      width: '8px',
-                                      height: '8px',
-                                      borderRadius: '50%',
-                                      background: isOnline ? '#22c55e' : '#64748b',
-                                      border: '2px solid #000'
-                                    }} />
-                                  </div>
-                                  <div style={{ minWidth: 0 }}>
-                                    <p className="participant-name">{p.displayName || (p.email ? p.email.split('@')[0] : 'Member')}</p>
-                                    <span className="participant-role">
-                                      {p.role === 'host' ? '👑 Host' : '🎧 Listener'} • {isOnline ? 'Active' : 'Idle'}
-                                      {p.playbackState && p.playbackState !== 'idle' ? ` • ${p.playbackState.toUpperCase()}` : ''}
-                                    </span>
-                                  </div>
-                                </div>
-                                {isHost && p.id !== user.id && (
-                                  <button
-                                    type="button"
-                                    className="hover-lift"
-                                    title="Remove participant"
-                                    onClick={() => kickParticipant(p.id)}
-                                    style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: '4px' }}
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-              </>
-            ) : (
-              <div className="friends-empty-state">
-                <div className="friends-empty-icon">
-                  <Radio size={28} />
-                </div>
-                <h3 style={{ margin: 0, color: '#fff', fontSize: '1.1rem' }}>No Active Listening Room</h3>
-                <p className="friends-empty-text">
-                  Create a listening room to broadcast your music in real-time. Share your link with friends to listen together.
-                </p>
-                <button
-                  type="button"
-                  className="og-btn-primary"
-                  onClick={handleStartRoom}
-                  disabled={isCreatingRoom}
-                >
-                  <Radio size={16} /> {isCreatingRoom ? 'Creating Room...' : 'Start Listening Room'}
-                </button>
-              </div>
-            )}
+      {/* ================= LISTEN TOGETHER ================= */}
+      {activeTab === 'room' && !activeRoom && (
+        <div className="friends-card fr-start-card">
+          <div className="fr-hero-icons" aria-hidden="true">
+            <Users size={44} />
+            <Headphones size={56} />
+            <Music2 size={44} />
           </div>
-
-          {/* Quick Share / Join Column */}
-          <div className="friends-card">
-            <h3 className="friends-card-title">
-              <Share2 size={18} color="var(--brand-red)" /> Invite Friends
-            </h3>
-            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Share this exclusive invitation with friends on WhatsApp or copy the link directly.
-            </p>
-
-            <div className="invite-url-box">
-              <span className="invite-url-text">{inviteLink || 'Generating your link...'}</span>
-              <button
-                type="button"
-                className="hover-lift"
-                onClick={handleCopy}
-                title="Copy link"
-                style={{ background: 'transparent', border: 'none', color: copied ? '#4ade80' : '#fff', cursor: 'pointer', padding: '4px' }}
-              >
-                {copied ? <Check size={18} /> : <Copy size={18} />}
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <button type="button" className="og-btn-whatsapp" onClick={shareOnWhatsApp}>
-                <MessageCircle size={18} /> Share on WhatsApp
-              </button>
-              <button type="button" className="og-btn-secondary" onClick={handleCopy}>
-                {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? 'Link Copied!' : 'Copy Invitation Link'}
-              </button>
-            </div>
-
-            {/* Quick Friend Invitations */}
-            {friends.length > 0 && (
-              <div style={{ marginTop: '12px' }}>
-                <span style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700, display: 'block', marginBottom: '8px' }}>
-                  Quick Invite Accepted Friends
-                </span>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {friends.slice(0, 3).map((f) => (
-                    <div key={f.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div className="participant-avatar" style={{ width: '28px', height: '28px', fontSize: '0.75rem' }}>
-                          {f.displayName ? f.displayName.charAt(0).toUpperCase() : 'F'}
-                        </div>
-                        <span style={{ fontSize: '0.85rem', color: '#fff', fontWeight: 600 }}>{f.displayName}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="og-btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: '0.78rem' }}
-                        onClick={shareOnWhatsApp}
-                      >
-                        Invite
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <h2 className="fr-title">Listen with friends</h2>
+          <p className="fr-sub">Same song, same time, on every phone.</p>
+          <button type="button" className="fr-big-btn fr-big-btn-red" onClick={handleStartRoom} disabled={isCreatingRoom}>
+            {isCreatingRoom ? <RefreshCw size={24} className="animate-spin" /> : <Play size={24} fill="currentColor" />}
+            {isCreatingRoom ? 'Starting…' : 'Start'}
+          </button>
         </div>
       )}
-      {activeTab === 'room' && activeRoom && <RoomChat />}
 
-      {/* TAB 2: MY FRIENDS */}
-      {activeTab === 'friends' && (
-        <div className="friends-card">
-          <div className="friends-card-header">
-            <h2 className="friends-card-title">
-              <UserCheck size={20} color="var(--brand-red)" /> Accepted Friends ({friends.length})
-            </h2>
-            <button type="button" className="og-btn-secondary" onClick={() => setActiveTab('invite')}>
-              <UserPlus size={16} /> Invite New Friend
+      {activeTab === 'room' && activeRoom && (
+        <div className="fr-stack">
+          {/* Room header: name + leave/end */}
+          <div className="friends-card fr-row-card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+              {avatar(activeRoom.hostName, activeRoom.hostPhotoURL, 48)}
+              <div style={{ minWidth: 0 }}>
+                <p className="fr-room-name">{activeRoom.name}</p>
+                <span className="active-room-status-badge"><span className="status-pulse-dot" /> LIVE</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="fr-big-btn fr-big-btn-outline-red"
+              onClick={isHost ? endActiveRoom : leaveActiveRoom}
+              aria-label={isHost ? 'End for everyone' : 'Leave'}
+            >
+              <LogOut size={22} /> {isHost ? 'End' : 'Leave'}
             </button>
           </div>
 
-          <form onSubmit={handleSendFriendRequest} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
-            <input
-              type="email"
-              required
-              value={friendEmail}
-              onChange={(e) => setFriendEmail(e.target.value)}
-              placeholder="Friend's email address"
-              aria-label="Friend's email address"
-              style={{ flex: '1 1 220px', minWidth: 0, padding: '10px 14px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: '0.92rem' }}
-            />
-            <button type="submit" className="og-btn-primary" disabled={isSendingFriendReq}>
-              <Mail size={16} /> {isSendingFriendReq ? 'Sending...' : 'Send Request'}
+          {/* Listener: the phone needs one tap before it is allowed to play sound */}
+          {!isHost && !player.isAudioUnlocked && (
+            <button type="button" className="fr-big-btn fr-big-btn-red fr-full" onClick={() => player.unlockAudio()}>
+              <Volume2 size={26} /> Tap to hear the music
             </button>
-          </form>
-          {friendReqMsg && (
-            <p style={{ margin: 0, fontSize: '0.85rem', color: friendReqMsg.ok ? '#4ade80' : '#ef4444' }}>{friendReqMsg.text}</p>
           )}
 
-          {outgoingFriendRequests.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <span style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700 }}>
-                Sent Requests (pending)
-              </span>
-              {outgoingFriendRequests.map((r) => (
-                <div key={r.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px', gap: '12px' }}>
-                  <span style={{ fontSize: '0.88rem', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.toEmail}</span>
-                  <button
-                    type="button"
-                    className="og-btn-danger"
-                    style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                    onClick={() => cancelFriendRequest(r.id)}
-                  >
-                    <X size={12} /> Cancel
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {friends.length === 0 ? (
-            <div className="friends-empty-state">
-              <div className="friends-empty-icon">
-                <UserCheck size={28} />
-              </div>
-              <h3 style={{ margin: 0, color: '#fff', fontSize: '1.1rem' }}>No Friends Yet</h3>
-              <p className="friends-empty-text">
-                When you invite friends to listen together and approve their requests, they will permanently appear here.
-              </p>
-              <button type="button" className="og-btn-primary" onClick={() => setActiveTab('invite')}>
-                <Share2 size={16} /> Share Invite Link
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '14px' }}>
-              {friends.map((f) => (
-                <div key={f.id} className="participant-chip" style={{ padding: '14px' }}>
-                  <div className="participant-left">
-                    <div className="participant-avatar" style={{ width: '42px', height: '42px', fontSize: '1.1rem' }}>
-                      {f.displayName ? f.displayName.charAt(0).toUpperCase() : 'F'}
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <p className="participant-name" style={{ fontSize: '0.95rem' }}>{f.displayName}</p>
-                      <span className="participant-role">{f.email}</span>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="hover-lift"
-                      title="Remove Friend"
-                      onClick={() => removeFriend(f.id)}
-                      style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px' }}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: INCOMING REQUESTS */}
-      {activeTab === 'requests' && incomingFriendRequests.length > 0 && (
-        <div className="friends-card" style={{ marginBottom: '16px' }}>
-          <div className="friends-card-header">
-            <h2 className="friends-card-title">
-              <Mail size={20} color="var(--brand-red)" /> Friend Requests ({incomingFriendRequests.length})
-            </h2>
-          </div>
-          <div className="requests-list">
-            {incomingFriendRequests.map((req) => (
-              <div key={req.id} className="request-card">
-                <div className="request-user-info">
-                  <div className="participant-avatar" style={{ width: '44px', height: '44px' }}>
-                    {req.fromName ? req.fromName.charAt(0).toUpperCase() : 'U'}
-                  </div>
-                  <div>
-                    <p style={{ margin: 0, fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>{req.fromName}</p>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{req.fromEmail}</span>
-                  </div>
-                </div>
-                <div className="request-actions">
-                  <button
-                    type="button"
-                    className="og-btn-primary"
-                    style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-                    onClick={() => respondToFriendRequest(req, true).catch(err => showToast(err?.message || 'Failed to accept', 'error'))}
-                  >
-                    <Check size={16} /> Accept
-                  </button>
-                  <button
-                    type="button"
-                    className="og-btn-danger"
-                    onClick={() => respondToFriendRequest(req, false).catch(() => {})}
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'requests' && (
-        <div className="friends-card">
-          <div className="friends-card-header">
-            <h2 className="friends-card-title">
-              <UserPlus size={20} color="var(--brand-red)" /> Admission Requests ({pendingRequests.length})
-            </h2>
-          </div>
-
-          {pendingRequests.length === 0 ? (
-            <div className="friends-empty-state">
-              <div className="friends-empty-icon">
-                <Check size={28} />
-              </div>
-              <h3 style={{ margin: 0, color: '#fff', fontSize: '1.1rem' }}>No Pending Requests</h3>
-              <p className="friends-empty-text">
-                All requests to join your listening sessions have been reviewed. Share your link to invite more listeners!
-              </p>
-            </div>
-          ) : (
-            <div className="requests-list">
+          {/* Host: people waiting to join, and people asking to control the music */}
+          {isHost && (pendingRequests.length > 0 || controlRequests.length > 0) && (
+            <div className="friends-card fr-attention">
               {pendingRequests.map((req) => (
-                <div key={req.id} className="request-card">
-                  <div className="request-user-info">
-                    <div className="participant-avatar" style={{ width: '44px', height: '44px' }}>
-                      {req.userDisplayName ? req.userDisplayName.charAt(0).toUpperCase() : 'U'}
+                <div key={req.id} className="fr-person-row">
+                  <div className="fr-person-left">
+                    {avatar(req.userDisplayName, req.userPhotoURL)}
+                    <div style={{ minWidth: 0 }}>
+                      <p className="fr-person-name">{req.userDisplayName}</p>
+                      <span className="fr-person-note"><UserPlus size={15} /> wants to join</span>
+                    </div>
+                  </div>
+                  {yesNoButtons(() => acceptJoinRequest(req), () => rejectJoinRequest(req), 'Let in', 'Say no')}
+                </div>
+              ))}
+              {controlRequests.map((p) => (
+                <div key={p.id} className="fr-person-row">
+                  <div className="fr-person-left">
+                    {avatar(p.displayName, p.photoURL)}
+                    <div style={{ minWidth: 0 }}>
+                      <p className="fr-person-name">{p.displayName}</p>
+                      <span className="fr-person-note"><Hand size={15} /> wants to control music</span>
+                    </div>
+                  </div>
+                  {yesNoButtons(
+                    () => setMemberControl(p.id, true).catch(() => showToast('Could not allow. Try again.', 'error')),
+                    () => setMemberControl(p.id, false).catch(() => {}),
+                    'Allow', 'Say no'
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Now playing */}
+          <div className="friends-card active-room-box">
+            {activeRoom.currentTrack ? (
+              <div className="fr-now-playing">
+                <img
+                  src={activeRoom.currentTrack.coverUrl || '/placeholder.png'}
+                  alt=""
+                  className="fr-now-cover"
+                />
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <p className="fr-now-title">{activeRoom.currentTrack.title}</p>
+                  <p className="fr-now-artist">{activeRoom.currentTrack.artistName}</p>
+                  <div className="fr-progress">
+                    <span>{formatDuration(player.currentTime)}</span>
+                    <div className="fr-progress-track">
+                      <div
+                        className="fr-progress-fill"
+                        style={{ width: `${Math.min(100, (player.currentTime / (player.duration || activeRoom.currentTrack.duration || 1)) * 100)}%` }}
+                      />
+                    </div>
+                    <span>{formatDuration(player.duration || activeRoom.currentTrack.duration || 0)}</span>
+                  </div>
+                  <div>{renderPlayState()}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="fr-empty-song">
+                <Music2 size={40} />
+                <span>{canControl ? 'Pick any song to play for everyone' : 'Waiting for a song…'}</span>
+                {canControl && (
+                  <button type="button" className="fr-big-btn fr-big-btn-red" onClick={() => navigate('/search')}>
+                    <Search size={22} /> Find a song
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Listener: ask the host for control */}
+          {!isHost && (
+            <div className="friends-card fr-row-card">
+              {canControl ? (
+                <>
+                  <div className="fr-person-left">
+                    <div className="fr-icon-circle" style={{ background: 'rgba(74,222,128,0.18)', color: '#4ade80' }}>
+                      <SlidersHorizontal size={24} />
                     </div>
                     <div>
-                      <p style={{ margin: 0, fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>
-                        {req.userDisplayName}
-                      </p>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{req.userEmail}</span>
+                      <p className="fr-person-name">You can control the music</p>
+                      <span className="fr-person-note"><SkipBack size={14} /> <Play size={14} /> <SkipForward size={14} /> or tap any song</span>
                     </div>
                   </div>
-
-                  <div className="request-actions">
-                    <button
-                      type="button"
-                      className="og-btn-primary"
-                      style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-                      onClick={() => acceptJoinRequest(req)}
-                    >
-                      <Check size={16} /> Accept & Admit
-                    </button>
-                    <button
-                      type="button"
-                      className="og-btn-danger"
-                      onClick={() => rejectJoinRequest(req)}
-                    >
-                      Decline
-                    </button>
+                  <button type="button" className="fr-big-btn fr-big-btn-red" onClick={() => navigate('/search')} aria-label="Find a song">
+                    <Search size={22} />
+                  </button>
+                </>
+              ) : hasAskedForControl ? (
+                <>
+                  <div className="fr-person-left">
+                    <div className="fr-icon-circle" style={{ background: 'rgba(250,204,21,0.18)', color: '#facc15' }}>
+                      <Hourglass size={24} />
+                    </div>
+                    <div>
+                      <p className="fr-person-name">Asked the host…</p>
+                      <span className="fr-person-note">Waiting for yes</span>
+                    </div>
                   </div>
+                  <button type="button" className="fr-big-btn fr-big-btn-ghost" onClick={() => cancelControlAsk().catch(() => {})} aria-label="Cancel">
+                    <X size={22} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="fr-big-btn fr-big-btn-red fr-full"
+                  onClick={() => askForControl().then(() => showToast('Asked the host', 'success')).catch(() => showToast('Could not ask. Try again.', 'error'))}
+                >
+                  <Hand size={26} /> Ask to control music
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Host: invite */}
+          {isHost && (
+            <div className="friends-card">
+              <p className="fr-section-label"><UserPlus size={18} /> Invite</p>
+              <div className="fr-invite-buttons">
+                <button type="button" className="og-btn-whatsapp fr-big-btn" onClick={shareOnWhatsApp}>
+                  <MessageCircle size={24} /> WhatsApp
+                </button>
+                <button type="button" className="fr-big-btn fr-big-btn-ghost" onClick={handleCopy}>
+                  {copied ? <Check size={24} color="#4ade80" /> : <Copy size={24} />} {copied ? 'Copied' : 'Copy link'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* People in the room */}
+          <div className="friends-card">
+            <p className="fr-section-label"><Users size={18} /> People ({participantsList.length})</p>
+            <div className="fr-people">
+              {participantsList.map((p) => {
+                const online = isOnline(p.lastHeartbeat);
+                const isRoomHost = p.id === activeRoom.hostId;
+                const isMe = p.id === user.id;
+                return (
+                  <div key={p.id} className="fr-person-row">
+                    <div className="fr-person-left">
+                      <div style={{ position: 'relative' }}>
+                        {avatar(p.displayName, p.photoURL)}
+                        <span className="fr-online-dot" style={{ background: online ? '#22c55e' : '#64748b' }} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <p className="fr-person-name">{p.displayName || 'Friend'}{isMe ? ' (you)' : ''}</p>
+                        <span className="fr-person-note">
+                          {isRoomHost ? <><Crown size={15} color="#f59e0b" /> Host</>
+                            : p.canControl ? <><SlidersHorizontal size={15} color="#4ade80" /> Can control</>
+                            : <><Headphones size={15} /> Listening</>}
+                        </span>
+                      </div>
+                    </div>
+                    {isHost && !isRoomHost && (
+                      <div className="fr-yes-no">
+                        <button
+                          type="button"
+                          className={`fr-chip-btn ${p.canControl ? 'on' : ''}`}
+                          onClick={() => setMemberControl(p.id, !p.canControl).catch(() => showToast('Could not change. Try again.', 'error'))}
+                          aria-pressed={Boolean(p.canControl)}
+                          title={p.canControl ? 'Take back control' : 'Let them control music'}
+                        >
+                          <SlidersHorizontal size={18} /> {p.canControl ? 'On' : 'Off'}
+                        </button>
+                        <button
+                          type="button"
+                          className="fr-round-btn fr-round-ghost"
+                          onClick={() => kickParticipant(p.id)}
+                          aria-label="Remove from room"
+                          title="Remove from room"
+                        >
+                          <X size={20} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {isHost && participantsList.length > 1 && (
+              <p className="fr-hint"><SlidersHorizontal size={14} /> On = they can also play, pause and change songs</p>
+            )}
+          </div>
+
+          {/* Up next */}
+          {activeRoom.queue && activeRoom.queue.length > (activeRoom.queueIndex ?? 0) + 1 && (
+            <div className="friends-card">
+              <p className="fr-section-label"><ListMusic size={18} /> Up next</p>
+              <div className="fr-queue">
+                {activeRoom.queue.slice((activeRoom.queueIndex ?? 0) + 1, (activeRoom.queueIndex ?? 0) + 11).map((item, i) => {
+                  const absoluteIndex = (activeRoom.queueIndex ?? 0) + 1 + i;
+                  return (
+                    <div
+                      key={item.id || absoluteIndex}
+                      className="fr-queue-row"
+                      onClick={canControl ? () => player.jumpToQueue(absoluteIndex) : undefined}
+                      style={{ cursor: canControl ? 'pointer' : 'default' }}
+                    >
+                      <img src={item.song.coverUrl || '/placeholder.png'} alt="" />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <p className="fr-queue-title">{item.song.title}</p>
+                        <p className="fr-queue-artist">{item.song.artistName}</p>
+                      </div>
+                      {canControl && <Play size={18} />}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <RoomChat />
+        </div>
+      )}
+
+      {/* ================= FRIENDS ================= */}
+      {activeTab === 'friends' && (
+        <div className="fr-stack">
+          {/* New friend requests */}
+          {incomingFriendRequests.length > 0 && (
+            <div className="friends-card fr-attention">
+              {incomingFriendRequests.map((req) => (
+                <div key={req.id} className="fr-person-row">
+                  <div className="fr-person-left">
+                    {avatar(req.fromName, req.fromPhotoURL)}
+                    <div style={{ minWidth: 0 }}>
+                      <p className="fr-person-name">{req.fromName}</p>
+                      <span className="fr-person-note"><UserPlus size={15} /> wants to be friends</span>
+                    </div>
+                  </div>
+                  {yesNoButtons(
+                    () => respondToFriendRequest(req, true).catch(err => showToast(err?.message || 'Could not accept', 'error')),
+                    () => respondToFriendRequest(req, false).catch(() => {}),
+                    'Accept', 'Say no'
+                  )}
                 </div>
               ))}
             </div>
           )}
-        </div>
-      )}
 
-      {/* TAB 4: SHARE INVITATION */}
-      {activeTab === 'invite' && (
-        <div className="friends-card" style={{ maxWidth: '640px', margin: '0 auto', width: '100%' }}>
-          <div className="friends-card-header">
-            <h2 className="friends-card-title">
-              <Share2 size={20} color="var(--brand-red)" /> Shareable Invitation Link
-            </h2>
-            <button
-              type="button"
-              className="og-btn-secondary"
-              onClick={generateNewInvite}
-              title="Generate a new secure token"
-            >
-              <RefreshCw size={14} /> New Link
+          {/* Add a friend */}
+          <div className="friends-card">
+            <p className="fr-section-label"><UserPlus size={18} /> Add a friend</p>
+            <form onSubmit={handleSendFriendRequest} className="fr-add-form">
+              <div className="fr-input-wrap">
+                <Mail size={20} />
+                <input
+                  type="email"
+                  required
+                  value={friendEmail}
+                  onChange={(e) => setFriendEmail(e.target.value)}
+                  placeholder="friend@gmail.com"
+                  aria-label="Friend's email"
+                />
+              </div>
+              <button type="submit" className="fr-big-btn fr-big-btn-red" disabled={isSendingFriendReq} aria-label="Send">
+                {isSendingFriendReq ? <RefreshCw size={22} className="animate-spin" /> : <Send size={22} />}
+              </button>
+            </form>
+            {friendReqMsg && (
+              <p className="fr-hint" style={{ color: friendReqMsg.ok ? '#4ade80' : '#ef4444' }}>
+                {friendReqMsg.ok ? <Check size={16} /> : <AlertCircle size={16} />} {friendReqMsg.text}
+              </p>
+            )}
+            <button type="button" className="og-btn-whatsapp fr-big-btn fr-full" onClick={shareOnWhatsApp}>
+              <MessageCircle size={22} /> Invite on WhatsApp
             </button>
           </div>
 
-          <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            Send this protected link to any friend. When they open it, you will receive an incoming request to approve before they can listen in your room.
-          </p>
-
-          <div className="invite-url-box">
-            <span className="invite-url-text">{inviteLink || 'Generating invitation link...'}</span>
-            <button
-              type="button"
-              className="hover-lift"
-              onClick={handleCopy}
-              style={{ background: 'transparent', border: 'none', color: copied ? '#4ade80' : '#fff', cursor: 'pointer', padding: '4px' }}
-            >
-              {copied ? <Check size={18} /> : <Copy size={18} />}
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-            <button type="button" className="og-btn-whatsapp" style={{ flex: 1 }} onClick={shareOnWhatsApp}>
-              <MessageCircle size={18} /> Send via WhatsApp
-            </button>
-            <button type="button" className="og-btn-primary" style={{ flex: 1 }} onClick={handleCopy}>
-              {copied ? <Check size={18} /> : <Copy size={18} />} {copied ? 'Copied!' : 'Copy Link'}
-            </button>
-          </div>
-
-          {sentInvitations.length > 0 && (
-            <div style={{ marginTop: '16px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
-              <span style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', fontWeight: 700, display: 'block', marginBottom: '10px' }}>
-                Active Shareable Links
-              </span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {sentInvitations.map((inv) => (
-                  <div key={inv.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px' }}>
-                    <div style={{ minWidth: 0, flex: 1, paddingRight: '12px' }}>
-                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#fff', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {inv.id}
-                      </p>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        Expires: {new Date(inv.expiresAt).toLocaleDateString()}
-                      </span>
+          {/* Friend list */}
+          <div className="friends-card">
+            <p className="fr-section-label"><Users size={18} /> My friends ({friends.length})</p>
+            {friends.length === 0 && outgoingFriendRequests.length === 0 ? (
+              <div className="fr-empty-song">
+                <Users size={40} />
+                <span>No friends yet</span>
+              </div>
+            ) : (
+              <div className="fr-people">
+                {friends.map((f) => (
+                  <div key={f.id} className="fr-person-row">
+                    <div className="fr-person-left">
+                      {avatar(f.displayName, f.photoURL)}
+                      <div style={{ minWidth: 0 }}>
+                        <p className="fr-person-name">{f.displayName}</p>
+                        <span className="fr-person-note">{f.email}</span>
+                      </div>
                     </div>
                     <button
                       type="button"
-                      className="og-btn-danger"
-                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                      onClick={() => revokeInvite(inv.id)}
+                      className="fr-round-btn fr-round-ghost"
+                      onClick={() => removeFriend(f.id)}
+                      aria-label="Remove friend"
+                      title="Remove friend"
                     >
-                      Revoke
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
+                ))}
+                {outgoingFriendRequests.map((r) => (
+                  <div key={r.id} className="fr-person-row" style={{ opacity: 0.75 }}>
+                    <div className="fr-person-left">
+                      <div className="fr-icon-circle"><Hourglass size={20} /></div>
+                      <div style={{ minWidth: 0 }}>
+                        <p className="fr-person-name">{r.toEmail}</p>
+                        <span className="fr-person-note">Waiting for yes</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="fr-round-btn fr-round-ghost"
+                      onClick={() => cancelFriendRequest(r.id)}
+                      aria-label="Cancel request"
+                      title="Cancel request"
+                    >
+                      <X size={18} />
                     </button>
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

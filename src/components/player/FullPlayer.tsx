@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { usePlayer } from '../../contexts/PlayerContext';
 import { useLibrary } from '../../contexts/LibraryContext';
-import { X, Play, Pause, SkipBack, SkipForward, Heart, Settings2, Layers, Video, Shuffle, Download, Loader2, Repeat, Repeat1 } from 'lucide-react';
+import { X, Play, Pause, SkipBack, SkipForward, Heart, Settings2, Layers, Video, Shuffle, Download, Loader2, Repeat, Repeat1, MicVocal, Image as ImageIcon } from 'lucide-react';
 import { Artwork } from '../ui/Artwork';
 import { PlayerWaveform } from './PlayerWaveform';
 import { MusicParticles } from './MusicParticles';
@@ -12,6 +12,10 @@ import { QueuePanel } from './QueuePanel';
 import { EqualizerPanel } from './EqualizerPanel';
 import { TrackContextMenu } from '../music/TrackContextMenu';
 import { downloadService } from '../../services/download/downloadService';
+import { LyricsView } from './LyricsView';
+import { useLyrics } from '../../services/lyrics/lyricsService';
+
+const LYRICS_PREF_KEY = 'og_music_show_lyrics';
 
 interface FullPlayerProps {
   /** skipHistory=true when the caller is about to navigate and replace the overlay history entry */
@@ -31,19 +35,29 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
     previous,
     currentTime,
     duration,
-    queueIndex,
-    queue,
+    seek,
     isShuffle,
     toggleShuffle,
     repeatMode,
     toggleRepeat,
     loading,
     error,
-    isListenerMode
+    isListenerMode,
+    isControlLocked
   } = usePlayer();
   const hostToast = () => showToast(HOST_MSG, 'info');
-  const guard = (fn: () => void) => () => { if (isListenerMode) { hostToast(); return; } fn(); };
-  const lockStyle: React.CSSProperties = isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {};
+  const guard = (fn: () => void) => () => { if (isControlLocked) { hostToast(); return; } fn(); };
+  // Shuffle/repeat stay with the host even when a friend has been allowed to control the music
+  const hostGuard = (fn: () => void) => () => { if (isListenerMode) { hostToast(); return; } fn(); };
+  const lockStyle: React.CSSProperties = isControlLocked ? { opacity: 0.4, cursor: 'not-allowed' } : {};
+
+  // Lyrics are on by default; the choice is remembered
+  const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem(LYRICS_PREF_KEY) !== 'off');
+  const toggleLyrics = (on: boolean) => {
+    setShowLyrics(on);
+    try { localStorage.setItem(LYRICS_PREF_KEY, on ? 'on' : 'off'); } catch { /* storage full/blocked */ }
+  };
+  const { status: lyricsStatus, lyrics } = useLyrics(currentTrack, duration);
 
   const [isShortScreen, setIsShortScreen] = useState(() => typeof window !== 'undefined' && window.innerHeight < 700);
   useEffect(() => {
@@ -102,7 +116,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
     const yDiff = e.changedTouches[0].clientY - start.y;
 
     if (Math.abs(xDiff) > Math.abs(yDiff) && Math.abs(xDiff) > 50) {
-      if (isListenerMode) { hostToast(); return; }
+      if (isControlLocked) { hostToast(); return; }
       if (xDiff > 0) previous(); // Swipe Right -> Previous
       else next(); // Swipe Left -> Next
     } else if (Math.abs(yDiff) > Math.abs(xDiff) && yDiff > 60) {
@@ -215,13 +229,34 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         >
           <X size={26} strokeWidth={1.75} />
         </button>
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, padding: '0 12px' }}>
-          <div style={{ fontSize: '10px', color: 'var(--text-secondary)', fontWeight: 700, letterSpacing: '1.2px', textTransform: 'uppercase' }}>
-            PLAYING FROM QUEUE ({queueIndex >= 0 ? queueIndex + 1 : 1}/{queue.length > 0 ? queue.length : 1})
-          </div>
-          <div className="line-clamp-1" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
-            {currentTrack.albumName || 'MARUDHAM OG MUSIC'}
-          </div>
+        {/* Picture / Lyrics switch: big icons so it works without reading */}
+        <div role="tablist" aria-label="Show picture or lyrics" style={{ display: 'flex', gap: '4px', padding: '4px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.08)' }}>
+          {[
+            { on: false, label: 'Picture', icon: <ImageIcon size={20} /> },
+            { on: true, label: 'Lyrics', icon: <MicVocal size={20} /> },
+          ].map(opt => {
+            const selected = showLyrics === opt.on;
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-label={opt.label}
+                onClick={() => toggleLyrics(opt.on)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px',
+                  minHeight: '40px', padding: '0 14px', borderRadius: '999px',
+                  fontSize: '13px', fontWeight: 700,
+                  color: selected ? '#fff' : 'rgba(255,255,255,0.6)',
+                  backgroundColor: selected ? 'var(--brand-red, #ff1616)' : 'transparent',
+                  transition: 'background-color 0.2s ease',
+                }}
+              >
+                {opt.icon} {opt.label}
+              </button>
+            );
+          })}
         </div>
         <div style={{ minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
           <TrackContextMenu song={currentTrack} />
@@ -236,6 +271,16 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
+          {showLyrics ? (
+            <div style={{ width: '100%', maxWidth: '460px', alignSelf: 'stretch', height: '100%', minHeight: '220px', maxHeight: '480px', position: 'relative' }}>
+              <LyricsView
+                status={lyricsStatus}
+                lyrics={lyrics}
+                currentTime={currentTime}
+                onSeek={isControlLocked ? undefined : (t) => seek(t)}
+              />
+            </div>
+          ) : (
           <div
             className="fullplayer-artwork-box"
             style={{
@@ -262,12 +307,13 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* Controls Section */}
         <div className="fullplayer-controls-section">
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: isShortScreen ? '8px' : '14px' }}>
-            {isListenerMode && (
+            {isControlLocked && (
               <div style={{ display: 'flex', justifyContent: 'center' }}>
                 <span role="status" style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.4px', color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '4px 10px', borderRadius: '999px' }}>
                   Host controls playback
@@ -347,12 +393,12 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             {/* Main Transport Controls */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: isShortScreen ? '12px' : '24px' }}>
               <button
-                onClick={guard(toggleShuffle)}
+                onClick={hostGuard(toggleShuffle)}
                 className="hover-lift"
                 aria-label="Shuffle"
                 aria-pressed={isShuffle}
-                aria-disabled={isListenerMode || undefined}
-                style={{ color: isShuffle ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
+                aria-disabled={isControlLocked || undefined}
+                style={{ color: isShuffle ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...(isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {}) }}
               >
                 <Shuffle size={20} strokeWidth={1.75} />
               </button>
@@ -361,7 +407,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 aria-label="Previous track"
                 className="hover-lift"
                 onClick={guard(previous)}
-                aria-disabled={isListenerMode || undefined}
+                aria-disabled={isControlLocked || undefined}
                 style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 <SkipBack size={32} strokeWidth={1.5} />
@@ -370,7 +416,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               <button
                 aria-label={isPlaying ? "Pause" : "Play"}
                 onClick={guard(togglePlay)}
-                aria-disabled={isListenerMode || undefined}
+                aria-disabled={isControlLocked || undefined}
                 style={{
                   ...lockStyle,
                   width: '64px',
@@ -393,18 +439,18 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 aria-label="Next track"
                 className="hover-lift"
                 onClick={guard(next)}
-                aria-disabled={isListenerMode || undefined}
+                aria-disabled={isControlLocked || undefined}
                 style={{ color: '#fff', minWidth: '48px', minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
               >
                 <SkipForward size={32} strokeWidth={1.5} />
               </button>
 
               <button
-                onClick={guard(toggleRepeat)}
+                onClick={hostGuard(toggleRepeat)}
                 className="hover-lift"
                 aria-label={`Repeat ${repeatMode}`}
-                aria-disabled={isListenerMode || undefined}
-                style={{ color: repeatMode !== 'off' ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...lockStyle }}
+                aria-disabled={isControlLocked || undefined}
+                style={{ color: repeatMode !== 'off' ? 'var(--brand-red)' : 'var(--text-secondary)', minWidth: '44px', minHeight: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', ...(isListenerMode ? { opacity: 0.4, cursor: 'not-allowed' } : {}) }}
               >
                 {repeatMode === 'one' ? <Repeat1 size={20} strokeWidth={1.75} /> : <Repeat size={20} strokeWidth={1.75} />}
               </button>
@@ -417,7 +463,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                   onClick={handleVideoClick}
                   className="hover-lift"
                   aria-label="Watch video on YouTube"
-                  aria-disabled={isListenerMode || undefined}
+                  aria-disabled={isControlLocked || undefined}
                   style={{
                     ...lockStyle,
                     display: 'flex',

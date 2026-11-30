@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, Search, Compass, Library, Settings } from 'lucide-react';
+import { Home, Search, Users, Heart, Settings } from 'lucide-react';
 
 export const BottomNavigation = () => {
   const location = useLocation();
@@ -7,8 +7,8 @@ export const BottomNavigation = () => {
   const navItems = [
     { label: 'Home', path: '/home', icon: Home },
     { label: 'Search', path: '/search', icon: Search },
-    { label: 'Explore', path: '/explore', icon: Compass },
-    { label: 'Library', path: '/favorites', icon: Library },
+    { label: 'Friends', path: '/friends', icon: Users },
+    { label: 'Liked', path: '/favorites', icon: Heart },
     { label: 'Settings', path: '/settings', icon: Settings },
   ];
 
@@ -75,12 +75,12 @@ export const BottomNavigation = () => {
                 transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)' 
               }}
             >
-              <IconComponent size={21} strokeWidth={isActive ? 2.4 : 1.8} />
+              <IconComponent size={25} strokeWidth={isActive ? 2.4 : 1.8} />
             </div>
 
             <span 
               style={{ 
-                fontSize: '10px', 
+                fontSize: '11.5px', 
                 fontWeight: isActive ? 700 : 500,
                 letterSpacing: '0.2px',
                 transition: 'font-weight 0.2s ease',

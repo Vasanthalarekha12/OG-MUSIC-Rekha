@@ -1,28 +1,16 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Search, Compass, Disc, Mic2, Grid, ListMusic, Heart, Clock, List, Video, Settings, LogIn, Users } from 'lucide-react';
+import { Home, Search, ListMusic, Heart, Settings, LogIn, Users } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 
-const discoverNav = [
-  { label: 'Home', path: '/home', icon: <Home size={20} /> },
-  { label: 'Search', path: '/search', icon: <Search size={20} /> },
-  { label: 'Explore', path: '/explore', icon: <Compass size={20} /> },
-  { label: 'Albums', path: '/albums', icon: <Disc size={20} /> },
-  { label: 'Artists', path: '/artists', icon: <Mic2 size={20} /> },
-  { label: 'Genres', path: '/genres', icon: <Grid size={20} /> },
-  { label: 'Playlists', path: '/playlists', icon: <ListMusic size={20} /> },
-];
-
-const libraryNav = [
-  { label: 'Friends', path: '/friends', icon: <Users size={20} /> },
-  { label: 'Favorites', path: '/favorites', icon: <Heart size={20} /> },
-  { label: 'History', path: '/history', icon: <Clock size={20} /> },
-  { label: 'Queue', path: '/queue', icon: <List size={20} /> },
-  { label: 'YouTube', path: '/youtube', icon: <Video size={20} /> },
-];
-
-const systemNav = [
-  { label: 'Settings', path: '/settings', icon: <Settings size={20} /> },
+// Kept short on purpose: every item is a big icon + one simple word
+const mainNav = [
+  { label: 'Home', path: '/home', icon: <Home size={24} /> },
+  { label: 'Search', path: '/search', icon: <Search size={24} /> },
+  { label: 'Friends', path: '/friends', icon: <Users size={24} /> },
+  { label: 'Liked', path: '/favorites', icon: <Heart size={24} /> },
+  { label: 'Playlists', path: '/playlists', icon: <ListMusic size={24} /> },
+  { label: 'Settings', path: '/settings', icon: <Settings size={24} /> },
 ];
 
 export const Sidebar = () => {
@@ -30,9 +18,9 @@ export const Sidebar = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const renderNavGroup = (title: string, items: typeof discoverNav) => (
+  const renderNavGroup = (title: string | null, items: typeof mainNav) => (
     <div style={{ marginBottom: '28px' }}>
-      <h3 style={{ 
+      {title && <h3 style={{ 
         padding: '0 16px', 
         fontSize: 'var(--text-xs)', 
         fontWeight: 700, 
@@ -42,7 +30,7 @@ export const Sidebar = () => {
         marginBottom: '10px'
       }}>
         {title}
-      </h3>
+      </h3>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
         {items.map((item) => {
           const isActive = location.pathname.startsWith(item.path);
@@ -54,7 +42,8 @@ export const Sidebar = () => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: '16px',
-                padding: '11px 16px',
+                padding: '14px 16px',
+                fontSize: '1.05rem',
                 borderRadius: 'var(--radius-md)',
                 color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
                 backgroundColor: isActive ? 'var(--surface-active)' : 'transparent',
@@ -115,22 +104,10 @@ export const Sidebar = () => {
     >
       <div style={{ marginBottom: '32px', paddingLeft: '8px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
         <BrandLogo size="lg" linkHome />
-        <div style={{ 
-          fontSize: '10px', 
-          fontWeight: 700, 
-          letterSpacing: '2px', 
-          color: 'var(--text-muted)', 
-          marginTop: '6px', 
-          textTransform: 'uppercase' 
-        }}>
-          Cinematic Sound System
-        </div>
       </div>
 
       <div style={{ flex: 1 }}>
-        {renderNavGroup('Discover', discoverNav)}
-        {renderNavGroup('Library', libraryNav)}
-        {renderNavGroup('System', systemNav)}
+        {renderNavGroup(null, mainNav)}
       </div>
       
       {/* User Profile / Auth Action */}

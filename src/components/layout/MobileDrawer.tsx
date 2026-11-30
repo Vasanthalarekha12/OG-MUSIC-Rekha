@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, Search, Compass, Disc, Mic2, Grid, ListMusic, Heart, Clock, List, Video, Settings, X, LogIn, Users } from 'lucide-react';
+import { Home, Search, ListMusic, Heart, Settings, X, LogIn, Users } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -9,19 +9,12 @@ interface MobileDrawerProps {
 }
 
 const allNavItems = [
-  { label: 'Home', path: '/home', icon: <Home size={20} />, group: 'Discover' },
-  { label: 'Search', path: '/search', icon: <Search size={20} />, group: 'Discover' },
-  { label: 'Explore', path: '/explore', icon: <Compass size={20} />, group: 'Discover' },
-  { label: 'Albums', path: '/albums', icon: <Disc size={20} />, group: 'Discover' },
-  { label: 'Artists', path: '/artists', icon: <Mic2 size={20} />, group: 'Discover' },
-  { label: 'Genres', path: '/genres', icon: <Grid size={20} />, group: 'Discover' },
-  { label: 'Playlists', path: '/playlists', icon: <ListMusic size={20} />, group: 'Discover' },
-  { label: 'Friends', path: '/friends', icon: <Users size={20} />, group: 'Library' },
-  { label: 'Favorites', path: '/favorites', icon: <Heart size={20} />, group: 'Library' },
-  { label: 'History', path: '/history', icon: <Clock size={20} />, group: 'Library' },
-  { label: 'Queue', path: '/queue', icon: <List size={20} />, group: 'Library' },
-  { label: 'YouTube', path: '/youtube', icon: <Video size={20} />, group: 'Library' },
-  { label: 'Settings', path: '/settings', icon: <Settings size={20} />, group: 'System' },
+  { label: 'Home', path: '/home', icon: <Home size={24} />, group: '' },
+  { label: 'Search', path: '/search', icon: <Search size={24} />, group: '' },
+  { label: 'Friends', path: '/friends', icon: <Users size={24} />, group: '' },
+  { label: 'Liked', path: '/favorites', icon: <Heart size={24} />, group: '' },
+  { label: 'Playlists', path: '/playlists', icon: <ListMusic size={24} />, group: '' },
+  { label: 'Settings', path: '/settings', icon: <Settings size={24} />, group: '' },
 ];
 
 export const MobileDrawer = ({ isOpen, onClose }: MobileDrawerProps) => {
@@ -76,7 +69,7 @@ export const MobileDrawer = ({ isOpen, onClose }: MobileDrawerProps) => {
         <div style={{ flex: 1 }}>
           {Object.entries(groupedNav).map(([group, items]) => (
             <div key={group} style={{ marginBottom: '24px' }}>
-              <h3 style={{ 
+              {group && <h3 style={{ 
                 padding: '0 16px', 
                 fontSize: 'var(--text-xs)', 
                 fontWeight: 700, 
@@ -86,7 +79,7 @@ export const MobileDrawer = ({ isOpen, onClose }: MobileDrawerProps) => {
                 marginBottom: '12px'
               }}>
                 {group}
-              </h3>
+              </h3>}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 {items.map((item) => {
                   const isActive = location.pathname.startsWith(item.path);
@@ -99,7 +92,8 @@ export const MobileDrawer = ({ isOpen, onClose }: MobileDrawerProps) => {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '16px',
-                        padding: '12px 16px',
+                        padding: '15px 16px',
+                        fontSize: '1.05rem',
                         borderRadius: 'var(--radius-md)',
                         color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
                         backgroundColor: isActive ? 'var(--surface-active)' : 'transparent',

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Search, Bell, Menu, Sun, Moon, Laptop } from 'lucide-react';
+import { Search, Menu } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface TopHeaderProps {
@@ -19,7 +18,6 @@ export const TopHeader = ({ onMenuClick }: TopHeaderProps) => {
     return path.charAt(0).toUpperCase() + path.slice(1);
   };
 
-  const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const query = searchParams.get('q') || '';
@@ -92,7 +90,7 @@ export const TopHeader = ({ onMenuClick }: TopHeaderProps) => {
         <Search size={20} style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
         <input 
           type="text" 
-          placeholder="Search songs, artists, albums..." 
+          placeholder="Search any song..." 
           style={{
             width: '100%',
             backgroundColor: 'var(--surface-hover)',
@@ -120,40 +118,6 @@ export const TopHeader = ({ onMenuClick }: TopHeaderProps) => {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-        <div style={{ display: 'flex', backgroundColor: 'var(--surface-elevated)', borderRadius: 'var(--radius-full)', padding: '4px', border: '1px solid var(--border)' }}>
-          <button 
-            onClick={() => setTheme('light')}
-            style={{ padding: '6px', borderRadius: '50%', backgroundColor: theme === 'light' ? 'var(--surface-hover)' : 'transparent', color: theme === 'light' ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-            title="Light Mode"
-          >
-            <Sun size={16} />
-          </button>
-          <button 
-            onClick={() => setTheme('system')}
-            style={{ padding: '6px', borderRadius: '50%', backgroundColor: theme === 'system' ? 'var(--surface-hover)' : 'transparent', color: theme === 'system' ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-            title="System Mode"
-          >
-            <Laptop size={16} />
-          </button>
-          <button 
-            onClick={() => setTheme('dark')}
-            style={{ padding: '6px', borderRadius: '50%', backgroundColor: theme === 'dark' ? 'var(--surface-hover)' : 'transparent', color: theme === 'dark' ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-            title="Dark Mode"
-          >
-            <Moon size={16} />
-          </button>
-        </div>
-        
-        <button 
-          onClick={() => navigate('/history')}
-          className="hover-lift" 
-          style={{ position: 'relative', padding: '8px', color: 'var(--text-secondary)', borderRadius: '50%', backgroundColor: 'var(--surface-elevated)', border: 'none', cursor: 'pointer' }}
-          title="Recent Activity"
-        >
-          <Bell size={20} />
-          <span style={{ position: 'absolute', top: '8px', right: '10px', width: '8px', height: '8px', backgroundColor: 'var(--brand-red)', borderRadius: '50%', border: '2px solid var(--surface-hover)' }} />
-        </button>
-
         {/* Auth Action / Profile Avatar */}
         {user ? (
           <button

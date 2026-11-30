@@ -5,10 +5,16 @@ import { usePlayer } from '../../contexts/PlayerContext';
 import { Play, Pause, SkipBack, SkipForward } from 'lucide-react';
 import { Artwork } from '../ui/Artwork';
 import { FullPlayer } from './FullPlayer';
+import { useLyrics, activeLineIndex } from '../../services/lyrics/lyricsService';
 
 export const MiniPlayer = () => {
-  const { currentTrack, isPlaying, togglePlay, next, previous, currentTime, duration, isListenerMode } = usePlayer();
+  const { currentTrack, isPlaying, togglePlay, next, previous, currentTime, duration, isControlLocked } = usePlayer();
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
+  // The line being sung right now, shown under the song name
+  const { lyrics } = useLyrics(currentTrack, duration);
+  const lineIdx = lyrics?.synced ? activeLineIndex(lyrics.synced, currentTime) : -1;
+  const currentLine = lineIdx >= 0 ? lyrics!.synced![lineIdx].text : '';
+
   const hostToast = () => showToast('The room host controls playback', 'info');
 
   // Android Back closes the full player: push a history entry on open, close on popstate.
@@ -174,12 +180,12 @@ export const MiniPlayer = () => {
             <div
               className="line-clamp-1"
               style={{
-                color: 'rgba(255, 255, 255, 0.6)',
-                fontSize: '11px',
-                fontWeight: 500,
+                color: currentLine ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.6)',
+                fontSize: currentLine ? '12px' : '11px',
+                fontWeight: currentLine ? 700 : 500,
               }}
             >
-              {currentTrack.artistName}
+              {currentLine ? `♪ ${currentLine}` : currentTrack.artistName}
             </div>
           </div>
         </div>
@@ -189,7 +195,7 @@ export const MiniPlayer = () => {
           style={{ display: 'flex', alignItems: 'center', gap: '2px' }}
           onClick={(e) => e.stopPropagation()}
         >
-          {isListenerMode && (
+          {isControlLocked && (
             <span style={{ fontSize: '9px', fontWeight: 700, color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '2px 6px', borderRadius: '999px', whiteSpace: 'nowrap', marginRight: '2px' }}>
               Host controls playback
             </span>
@@ -197,8 +203,8 @@ export const MiniPlayer = () => {
           <button
             type="button"
             aria-label="Previous Track"
-            aria-disabled={isListenerMode || undefined}
-            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); previous(); }}
+            aria-disabled={isControlLocked || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isControlLocked) return hostToast(); previous(); }}
             style={{
               color: 'rgba(255, 255, 255, 0.7)',
               background: 'transparent',
@@ -209,8 +215,8 @@ export const MiniPlayer = () => {
               justifyContent: 'center',
               minWidth: '44px',
               minHeight: '44px',
-              opacity: isListenerMode ? 0.4 : 1,
-              cursor: isListenerMode ? 'not-allowed' : 'pointer',
+              opacity: isControlLocked ? 0.4 : 1,
+              cursor: isControlLocked ? 'not-allowed' : 'pointer',
               borderRadius: '50%',
             }}
           >
@@ -220,8 +226,8 @@ export const MiniPlayer = () => {
           <button
             type="button"
             aria-label={isPlaying ? "Pause Track" : "Play Track"}
-            aria-disabled={isListenerMode || undefined}
-            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); togglePlay(); }}
+            aria-disabled={isControlLocked || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isControlLocked) return hostToast(); togglePlay(); }}
             style={{
               color: '#ffffff',
               backgroundColor: 'var(--brand-red, #ff1616)',
@@ -236,7 +242,7 @@ export const MiniPlayer = () => {
               cursor: 'pointer',
               transition: 'all 0.2s ease',
               flexShrink: 0,
-              opacity: isListenerMode ? 0.4 : 1,
+              opacity: isControlLocked ? 0.4 : 1,
             }}
           >
             {isPlaying ? (
@@ -249,8 +255,8 @@ export const MiniPlayer = () => {
           <button
             type="button"
             aria-label="Next Track"
-            aria-disabled={isListenerMode || undefined}
-            onClick={(e) => { e.stopPropagation(); if (isListenerMode) return hostToast(); next(); }}
+            aria-disabled={isControlLocked || undefined}
+            onClick={(e) => { e.stopPropagation(); if (isControlLocked) return hostToast(); next(); }}
             style={{
               color: 'rgba(255, 255, 255, 0.7)',
               background: 'transparent',
@@ -261,8 +267,8 @@ export const MiniPlayer = () => {
               justifyContent: 'center',
               minWidth: '44px',
               minHeight: '44px',
-              opacity: isListenerMode ? 0.4 : 1,
-              cursor: isListenerMode ? 'not-allowed' : 'pointer',
+              opacity: isControlLocked ? 0.4 : 1,
+              cursor: isControlLocked ? 'not-allowed' : 'pointer',
               borderRadius: '50%',
             }}
           >

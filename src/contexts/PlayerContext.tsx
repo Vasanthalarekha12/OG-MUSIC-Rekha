@@ -32,6 +32,15 @@ export type PlaybackVerifiedStatus =
   | 'FAILED'
   | 'RECONNECTING';
 
+export type RemoteControlRequest =
+  | { action: 'PLAY_SONG'; song: Song }
+  | { action: 'PLAY_LIST'; songs: Song[]; index: number }
+  | { action: 'PAUSE' | 'RESUME' | 'NEXT' | 'PREVIOUS' }
+  | { action: 'SEEK'; position: number }
+  | { action: 'ADD_TO_QUEUE' | 'PLAY_NEXT'; song: Song }
+  | { action: 'JUMP'; index: number };
+export type RemoteControlSender = (request: RemoteControlRequest) => void;
+
 interface PlayerContextType {
   currentTrack: Song | null;
   currentContext: DiscoveryContext | null;
@@ -73,6 +82,10 @@ interface PlayerContextType {
   webAudioSupported: boolean;
   isListenerMode: boolean;
   setIsListenerMode: (enabled: boolean) => void;
+  /** True when playback buttons should be disabled (listening in a room without control permission). */
+  isControlLocked: boolean;
+  /** Listen-together: when set, a listener's actions are forwarded to the room host instead of being blocked. */
+  setRemoteControlSender: (sender: RemoteControlSender | null) => void;
   setOnPlaybackBroadcast: (callback: ((event: PlaybackBroadcastEvent) => void) | null) => void;
   /** Exact playback position read straight from the active engine (not the 500ms-polled state). */
   getExactTime: () => Promise<number>;
@@ -142,6 +155,20 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   });
   const [webAudioSupported, setWebAudioSupported] = useState(true);
   const [isListenerMode, setIsListenerMode] = useState(false);
+  const remoteSenderRef = useRef<RemoteControlSender | null>(null);
+  const [hasRemoteSender, setHasRemoteSender] = useState(false);
+  const setRemoteControlSender = useCallback((sender: RemoteControlSender | null) => {
+    remoteSenderRef.current = sender;
+    setHasRemoteSender(Boolean(sender));
+  }, []);
+  /** Forward an action to the room host. Returns false when this listener has no control permission. */
+  const sendRemote = (request: RemoteControlRequest): boolean => {
+    const sender = remoteSenderRef.current;
+    if (!sender) return false;
+    sender(request);
+    return true;
+  };
+  const isControlLocked = isListenerMode && !hasRemoteSender;
 
   const ytPlayerRef = useRef<YouTubePlayer | null>(null);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
@@ -522,7 +549,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const play = useCallback((song?: Song, context?: DiscoveryContext) => {
     if (song && isListenerMode) {
-      // In a listen-together room the host decides what plays
+      // In a listen-together room the host decides what plays (unless the host gave us control)
+      if (sendRemote({ action: 'PLAY_SONG', song })) return;
       if (song.id !== currentTrack?.id) showToast('You are listening with friends — leave the room to play your own songs', 'info');
       return;
     }
@@ -567,6 +595,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const playList = useCallback((songs: Song[], startIndex: number = 0, context?: DiscoveryContext) => {
     if (songs.length === 0) return;
     if (isListenerMode) {
+      if (sendRemote({ action: 'PLAY_LIST', songs, index: startIndex })) return;
       showToast('You are listening with friends — leave the room to play your own songs', 'info');
       return;
     }
@@ -594,7 +623,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [loadAndPlayTrack, isListenerMode]);
 
   const pause = useCallback(() => {
-    if (isListenerMode) return;
+    if (isListenerMode) { sendRemote({ action: 'PAUSE' }); return; }
     if (currentTrack?.sourceType === 'youtube') {
       if (ytPlayerRef.current) ytPlayerRef.current.pauseVideo();
     } else {
@@ -616,7 +645,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const togglePlay = useCallback(() => {
     if (isListenerMode) {
-      console.info('Playback is controlled authoritatively by the room host.');
+      sendRemote({ action: isPlaying ? 'PAUSE' : 'RESUME' });
       return;
     }
     if (isPlaying) {
@@ -644,7 +673,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const next = useCallback(() => {
     if (isListenerMode) {
-      console.info('Next track is controlled authoritatively by the room host.');
+      sendRemote({ action: 'NEXT' });
       return;
     }
     if (queue.length === 0) return;
@@ -701,7 +730,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const seek = useCallback((time: number, isInternalSync: boolean = false) => {
     if (isListenerMode && !isInternalSync) {
-      console.info('Seek position is controlled authoritatively by the room host.');
+      sendRemote({ action: 'SEEK', position: time });
       return;
     }
     if (currentTrack?.sourceType === 'youtube') {
@@ -726,7 +755,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const previous = useCallback(() => {
     if (isListenerMode) {
-      console.info('Previous track is controlled authoritatively by the room host.');
+      sendRemote({ action: 'PREVIOUS' });
       return;
     }
     if (currentTime > 3) {
@@ -809,7 +838,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [isListenerMode, currentTrack, currentTime, queue, queueIndex, isShuffle]);
 
   const addToQueue = useCallback((song: Song) => {
-    if (isListenerMode) return;
+    if (isListenerMode) { sendRemote({ action: 'ADD_TO_QUEUE', song }); return; }
     setQueue(prev => {
       const nextQueue = [...prev, { id: Date.now().toString() + Math.random(), song }];
       if (broadcastCallbackRef.current) {
@@ -828,7 +857,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [isListenerMode, currentTrack, currentTime, queueIndex, isShuffle, repeatMode]);
 
   const playNext = useCallback((song: Song) => {
-    if (isListenerMode) return;
+    if (isListenerMode) { sendRemote({ action: 'PLAY_NEXT', song }); return; }
     setQueue(prev => {
       const newQueue = [...prev];
       newQueue.splice(queueIndex + 1, 0, { id: Date.now().toString() + Math.random(), song });
@@ -901,7 +930,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [isListenerMode, currentTrack, queue, queueIndex, currentTime, isShuffle, repeatMode]);
 
   const jumpToQueue = useCallback((index: number) => {
-    if (isListenerMode) return;
+    if (isListenerMode) { sendRemote({ action: 'JUMP', index }); return; }
     if (queue[index]) {
       setQueueIndex(index);
       loadAndPlayTrack(queue[index].song);
@@ -1091,6 +1120,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
         webAudioSupported,
         isListenerMode,
         setIsListenerMode,
+        isControlLocked,
+        setRemoteControlSender,
         setOnPlaybackBroadcast,
         getExactTime,
         remotePlayTrack,

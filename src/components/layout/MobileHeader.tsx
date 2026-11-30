@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Menu, Search, Compass, Users } from 'lucide-react';
+import { Menu, Search } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 
 interface MobileHeaderProps {
@@ -54,44 +54,6 @@ export const MobileHeader = ({ onMenuClick }: MobileHeaderProps) => {
       </div>
       
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <button
-          onClick={() => navigate('/friends')}
-          aria-label="Friends Listen Together"
-          style={{
-            color: 'var(--text-secondary)',
-            background: 'transparent',
-            border: 'none',
-            width: '38px',
-            height: '38px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: '50%',
-            cursor: 'pointer',
-          }}
-        >
-          <Users size={19} />
-        </button>
-
-        <button
-          onClick={() => navigate('/explore')}
-          aria-label="Explore Discoveries"
-          style={{
-            color: 'var(--text-secondary)',
-            background: 'transparent',
-            border: 'none',
-            width: '38px',
-            height: '38px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: '50%',
-            cursor: 'pointer',
-          }}
-        >
-          <Compass size={20} />
-        </button>
-
         <button 
           onClick={() => {
             const el = document.getElementById('search-page-input');

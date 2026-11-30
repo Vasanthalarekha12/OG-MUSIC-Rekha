@@ -21,7 +21,7 @@ export const TrackContextMenu = ({ song }: TrackContextMenuProps) => {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   
-  const { play, playNext, addToQueue, isListenerMode } = usePlayer();
+  const { play, playNext, addToQueue, isControlLocked } = usePlayer();
   const { toggleFavorite, isFavorite } = useLibrary();
   const navigate = useNavigate();
 
@@ -134,13 +134,13 @@ export const TrackContextMenu = ({ song }: TrackContextMenuProps) => {
           <div className="context-menu-item" style={{ minHeight: '44px', display: 'flex', alignItems: 'center' }} onClick={(e) => { e.stopPropagation(); handleAction(() => play(song)); }}>
             <Play size={16} /> Play Now
           </div>
-          <div className="context-menu-item" aria-disabled={isListenerMode} style={{ minHeight: '44px', display: 'flex', alignItems: 'center', opacity: isListenerMode ? 0.5 : 1, cursor: isListenerMode ? 'not-allowed' : 'pointer' }} onClick={(e) => { e.stopPropagation(); if (isListenerMode) return; handleAction(() => playNext(song)); }}>
+          <div className="context-menu-item" aria-disabled={isControlLocked} style={{ minHeight: '44px', display: 'flex', alignItems: 'center', opacity: isControlLocked ? 0.5 : 1, cursor: isControlLocked ? 'not-allowed' : 'pointer' }} onClick={(e) => { e.stopPropagation(); if (isControlLocked) return; handleAction(() => playNext(song)); }}>
             <ListPlus size={16} /> Play Next
           </div>
-          <div className="context-menu-item" aria-disabled={isListenerMode} style={{ minHeight: '44px', display: 'flex', alignItems: 'center', opacity: isListenerMode ? 0.5 : 1, cursor: isListenerMode ? 'not-allowed' : 'pointer' }} onClick={(e) => { e.stopPropagation(); if (isListenerMode) return; handleAction(() => addToQueue(song)); }}>
+          <div className="context-menu-item" aria-disabled={isControlLocked} style={{ minHeight: '44px', display: 'flex', alignItems: 'center', opacity: isControlLocked ? 0.5 : 1, cursor: isControlLocked ? 'not-allowed' : 'pointer' }} onClick={(e) => { e.stopPropagation(); if (isControlLocked) return; handleAction(() => addToQueue(song)); }}>
             <Plus size={16} /> Add to Queue
           </div>
-          {isListenerMode && (
+          {isControlLocked && (
             <div style={{ padding: '0 16px 6px', fontSize: '11px', color: 'var(--text-muted)' }}>Host controls the queue</div>
           )}
           <div className="context-menu-item" style={{ minHeight: '44px', display: 'flex', alignItems: 'center' }} onClick={(e) => { e.stopPropagation(); setIsOpen(false); setShowPlaylistModal(true); }}>

@@ -26,6 +26,7 @@ import type {
   Friendship,
   FriendRequest,
   RoomParticipant,
+  RoomControlCommand,
   RoomMessage
 } from '../../types/friends';
 import {
@@ -1096,6 +1097,61 @@ export class FriendsService {
       memberUids: Object.keys(updatedParticipants),
       updatedAt: Date.now(),
     });
+  }
+
+  // ==========================================
+  // SHARED CONTROL (host lets friends control the music)
+  // ==========================================
+
+  /** Member asks the host for control (or withdraws the ask). */
+  async setWantsControl(roomId: string, userId: string, wants: boolean): Promise<void> {
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        [`participants.${userId}.wantsControl`]: wants,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const room = await this.getRoom(roomId);
+    if (!room?.participants?.[userId]) return;
+    room.participants[userId] = { ...room.participants[userId], wantsControl: wants };
+    await this.saveRoom({ ...room, updatedAt: Date.now() });
+  }
+
+  /** Host gives or takes back control from a member. */
+  async setParticipantControl(roomId: string, hostId: string, participantId: string, canControl: boolean): Promise<void> {
+    if (participantId === hostId) return;
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        [`participants.${participantId}.canControl`]: canControl,
+        [`participants.${participantId}.wantsControl`]: false,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const room = await this.getRoom(roomId);
+    if (!room || room.hostId !== hostId || !room.participants?.[participantId]) return;
+    room.participants[participantId] = { ...room.participants[participantId], canControl, wantsControl: false };
+    await this.saveRoom({ ...room, updatedAt: Date.now() });
+  }
+
+  /** A co-controller sends a playback command; the host's device carries it out. */
+  async sendControlCommand(roomId: string, command: RoomControlCommand): Promise<void> {
+    const clean: RoomControlCommand = JSON.parse(JSON.stringify({
+      ...command,
+      ...(command.song ? { song: slimSong(command.song) } : {}),
+      ...(command.songs ? { songs: command.songs.slice(0, 50).map(s => slimSong(s)) } : {}),
+    }));
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), {
+        controlCommand: clean,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const room = await this.getRoom(roomId);
+    if (!room || room.status !== 'active') return;
+    await this.saveRoom({ ...room, controlCommand: clean, updatedAt: Date.now() });
   }
 
   async endRoom(roomId: string, hostId: string): Promise<void> {

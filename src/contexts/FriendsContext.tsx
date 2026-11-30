@@ -2,6 +2,8 @@ import { createContext, useContext, useState, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { usePlayer } from './PlayerContext';
+import type { RemoteControlRequest } from './PlayerContext';
+import { showToast } from '../components/ui/Toast';
 import { friendsService, getServerClockOffset, toMillis } from '../services/friends/friendsService';
 import type { User, Song } from '../types';
 import type {
@@ -10,12 +12,23 @@ import type {
   RoomJoinRequest,
   FriendRequest,
   RoomMessage,
+  RoomParticipant,
+  RoomControlCommand,
 } from '../types/friends';
 
 interface FriendsContextType {
   activeRoom: ListeningRoom | null;
   isHost: boolean;
   isListener: boolean;
+  /** Host, or a member the host allowed to control the music. */
+  canControl: boolean;
+  /** This member has asked the host for control and is waiting. */
+  hasAskedForControl: boolean;
+  /** Members waiting for the host to allow them control (host only). */
+  controlRequests: RoomParticipant[];
+  askForControl: () => Promise<void>;
+  cancelControlAsk: () => Promise<void>;
+  setMemberControl: (participantId: string, allowed: boolean) => Promise<void>;
   isSynced: boolean;
   syncDrift: number;
   friends: User[];
@@ -74,12 +87,44 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     activeRoom && user && activeRoom.hostId !== user.id && activeRoom.participants[user.id]
   );
 
+  const myParticipant = activeRoom && user ? activeRoom.participants?.[user.id] : undefined;
+  const canControl = isHost || Boolean(isListener && myParticipant?.canControl);
+  const hasAskedForControl = Boolean(isListener && myParticipant?.wantsControl && !myParticipant?.canControl);
+  const controlRequests = isHost && activeRoom
+    ? Object.values(activeRoom.participants || {}).filter(p => p.id !== activeRoom.hostId && p.wantsControl && !p.canControl)
+    : [];
+
   const isApplyingRemoteSyncRef = useRef(false);
 
   // Sync listener mode to player to prevent independent queue progression
   useEffect(() => {
     player.setIsListenerMode(isListener);
   }, [isListener, player]);
+
+  // Shared control (listener side): once the host allows it, this member's play/pause/next/seek/
+  // song picks are sent to the host's device, which plays them for the whole room.
+  const listenerHasControl = Boolean(isListener && myParticipant?.canControl);
+  const roomIdForControl = activeRoom?.id;
+  const { setRemoteControlSender } = player;
+  useEffect(() => {
+    if (!listenerHasControl || !roomIdForControl || !user) {
+      setRemoteControlSender(null);
+      return;
+    }
+    setRemoteControlSender((request: RemoteControlRequest) => {
+      const command: RoomControlCommand = {
+        ...request,
+        id: `${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        by: user.id,
+        byName: user.displayName || user.email.split('@')[0],
+        createdAt: Date.now(),
+      };
+      friendsService.sendControlCommand(roomIdForControl, command).catch(() => {
+        showToast('Could not reach the room. Please try again.', 'error');
+      });
+    });
+    return () => setRemoteControlSender(null);
+  }, [listenerHasControl, roomIdForControl, user, setRemoteControlSender]);
 
   // 1. Restore active room from localStorage on mount / user change
   useEffect(() => {
@@ -313,6 +358,73 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     }, 20000);
     return () => window.clearInterval(interval);
   }, [isHost, activeRoom?.id, user, player.isPlaying]);
+
+  // 5e. Shared control (host side): carry out commands sent by members the host allowed to control.
+  // The host's player does the work, so the normal broadcast keeps everyone in sync.
+  const lastControlCommandIdRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!isHost || !activeRoom) {
+      lastControlCommandIdRef.current = undefined;
+      return;
+    }
+    const cmd = activeRoom.controlCommand;
+    // First snapshot after (re)opening the room: remember the last command, never replay it
+    if (lastControlCommandIdRef.current === undefined) {
+      lastControlCommandIdRef.current = cmd?.id ?? null;
+      return;
+    }
+    if (!cmd || cmd.id === lastControlCommandIdRef.current) return;
+    lastControlCommandIdRef.current = cmd.id;
+    if (Date.now() - (cmd.createdAt || 0) > 30000) return;
+    if (!activeRoom.participants?.[cmd.by]?.canControl) return;
+
+    const p = playerRef.current;
+    switch (cmd.action) {
+      case 'PLAY_SONG':
+        if (cmd.song) {
+          p.play(cmd.song);
+          showToast(`${cmd.byName} played “${cmd.song.title}”`, 'info');
+        }
+        break;
+      case 'PLAY_LIST':
+        if (cmd.songs?.length) {
+          const idx = Math.min(Math.max(cmd.index ?? 0, 0), cmd.songs.length - 1);
+          p.playList(cmd.songs, idx);
+          showToast(`${cmd.byName} played “${cmd.songs[idx].title}”`, 'info');
+        }
+        break;
+      case 'PAUSE':
+        if (p.isPlaying) p.pause();
+        break;
+      case 'RESUME':
+        if (!p.isPlaying) p.togglePlay();
+        break;
+      case 'NEXT':
+        p.next();
+        break;
+      case 'PREVIOUS':
+        p.previous();
+        break;
+      case 'SEEK':
+        if (typeof cmd.position === 'number') p.seek(cmd.position);
+        break;
+      case 'ADD_TO_QUEUE':
+        if (cmd.song) {
+          p.addToQueue(cmd.song);
+          showToast(`${cmd.byName} added “${cmd.song.title}”`, 'info');
+        }
+        break;
+      case 'PLAY_NEXT':
+        if (cmd.song) {
+          p.playNext(cmd.song);
+          showToast(`${cmd.byName} added “${cmd.song.title}” to play next`, 'info');
+        }
+        break;
+      case 'JUMP':
+        if (typeof cmd.index === 'number') p.jumpToQueue(cmd.index);
+        break;
+    }
+  }, [isHost, activeRoom?.controlCommand?.id]);
 
   // 6. LISTENER RECONCILIATION: follow the host's authoritative state
   const lastAppliedTrackKeyRef = useRef<string | null>(null);
@@ -594,6 +706,21 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     setPendingRequests(prev => prev.filter(r => r.id !== req.id));
   };
 
+  const askForControl = async (): Promise<void> => {
+    if (!activeRoom || !user || isHost) return;
+    await friendsService.setWantsControl(activeRoom.id, user.id, true);
+  };
+
+  const cancelControlAsk = async (): Promise<void> => {
+    if (!activeRoom || !user || isHost) return;
+    await friendsService.setWantsControl(activeRoom.id, user.id, false);
+  };
+
+  const setMemberControl = async (participantId: string, allowed: boolean): Promise<void> => {
+    if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
+    await friendsService.setParticipantControl(activeRoom.id, user.id, participantId, allowed);
+  };
+
   const sendRoomMessage = async (text: string): Promise<void> => {
     if (!activeRoom || !user) return;
     await friendsService.sendRoomMessage(activeRoom.id, user, 'text', text);
@@ -636,6 +763,12 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         activeRoom,
         isHost,
         isListener,
+        canControl,
+        hasAskedForControl,
+        controlRequests,
+        askForControl,
+        cancelControlAsk,
+        setMemberControl,
         isSynced,
         syncDrift,
         friends,

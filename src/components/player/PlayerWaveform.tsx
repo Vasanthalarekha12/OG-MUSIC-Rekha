@@ -7,11 +7,11 @@ interface PlayerWaveformProps {
 }
 
 export const PlayerWaveform: React.FC<PlayerWaveformProps> = ({ height = 48 }) => {
-  const { currentTrack, currentTime, duration, seek, isListenerMode } = usePlayer();
+  const { currentTrack, currentTime, duration, seek, isControlLocked } = usePlayer();
   const containerRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragPct, setDragPct] = useState<number | null>(null);
-  const isDisabled = isListenerMode || !duration;
+  const isDisabled = isControlLocked || !duration;
 
   // Generate deterministic waveform based on track ID
   const bars = useMemo(() => {
@@ -47,7 +47,7 @@ export const PlayerWaveform: React.FC<PlayerWaveformProps> = ({ height = 48 }) =
 
   const handlePointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
-    if (isListenerMode) {
+    if (isControlLocked) {
       showToast('The room host controls playback', 'info');
       return;
     }
@@ -72,7 +72,7 @@ export const PlayerWaveform: React.FC<PlayerWaveformProps> = ({ height = 48 }) =
     }
     const pct = commit ? (pctFromEvent(e) ?? dragPct) : null;
     setDragPct(null);
-    if (commit && pct !== null && duration > 0 && !isListenerMode) {
+    if (commit && pct !== null && duration > 0 && !isControlLocked) {
       seek(pct * duration);
     }
   };

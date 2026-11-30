@@ -21,6 +21,35 @@ export interface RoomParticipant {
   lastHeartbeat: number;
   playbackState?: 'idle' | 'buffering' | 'playing' | 'paused' | 'failed';
   serverHeartbeat?: unknown; // Firestore server timestamp (used for clock-offset estimation)
+  /** Host has allowed this member to control playback (only the host can set this). */
+  canControl?: boolean;
+  /** This member has asked the host for control (set by the member themselves). */
+  wantsControl?: boolean;
+}
+
+/** An action a co-controller asks the host's player to perform. */
+export type RoomControlAction =
+  | 'PLAY_SONG'
+  | 'PLAY_LIST'
+  | 'PAUSE'
+  | 'RESUME'
+  | 'NEXT'
+  | 'PREVIOUS'
+  | 'SEEK'
+  | 'ADD_TO_QUEUE'
+  | 'PLAY_NEXT'
+  | 'JUMP';
+
+export interface RoomControlCommand {
+  id: string;
+  by: string; // uid of the member who sent it
+  byName: string;
+  action: RoomControlAction;
+  song?: Song;
+  songs?: Song[];
+  index?: number;
+  position?: number;
+  createdAt: number;
 }
 
 export interface ListeningRoom {
@@ -49,6 +78,8 @@ export interface ListeningRoom {
   repeatMode?: 'off' | 'all' | 'one';
   lastCommandId?: string;
   maxCapacity?: number; // Default 10
+  /** Latest command from a co-controller; the host's device executes it and broadcasts the result. */
+  controlCommand?: RoomControlCommand | null;
   createdAt: number;
   updatedAt: number;
 }
