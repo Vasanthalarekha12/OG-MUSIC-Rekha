@@ -286,6 +286,83 @@ export class FriendsService {
     return paramFallback;
   }
 
+  // ==========================================
+  // 4-DIGIT ROOM CODES
+  // Stored as public "invitations" with id code_1234 (anyone can look a code up; only its host
+  // can create, change or delete it). The guest's join request carries the code and the host's
+  // phone admits them automatically when it matches.
+  // ==========================================
+
+  /** Give the host's room a fresh 4-digit code (replacing the old one) */
+  async assignRoomCode(room: ListeningRoom, host: User): Promise<string | null> {
+    if (!db) return null;
+    const firestore = db;
+    const now = Date.now();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const bytes = new Uint16Array(1);
+      crypto.getRandomValues(bytes);
+      const code = String(1000 + (bytes[0] % 9000));
+      if (code === room.joinCode) continue;
+      const ref = doc(firestore, 'roomInvitations', `code_${code}`);
+      try {
+        const existing = await getDoc(ref);
+        if (existing.exists() && (existing.data() as RoomInvitation).hostId !== host.id) continue; // someone else's
+        const codeDoc: RoomInvitation = {
+          id: `code_${code}`,
+          roomId: room.id,
+          hostId: host.id,
+          hostName: host.displayName || host.email.split('@')[0],
+          hostEmail: '', // public document: no email
+          roomTitle: room.name,
+          status: 'active',
+          createdAt: now,
+          expiresAt: now + 24 * 60 * 60 * 1000,
+          isCode: true,
+        };
+        await setDoc(ref, codeDoc);
+      } catch {
+        continue; // taken (not ours) or offline: try another number
+      }
+      await updateDoc(doc(firestore, 'listeningRooms', room.id), { joinCode: code });
+      if (room.joinCode) this.deleteRoomCode(room.joinCode).catch(() => {});
+      return code;
+    }
+    return null;
+  }
+
+  async deleteRoomCode(code: string): Promise<void> {
+    if (!db || !code) return;
+    await deleteDoc(doc(db, 'roomInvitations', `code_${code}`));
+  }
+
+  /** Guest typed a code: the room it opens, or null if the code is wrong / old */
+  async findRoomByCode(code: string): Promise<RoomInvitation | null> {
+    if (!db || !/^\d{4}$/.test(code)) return null;
+    try {
+      const snap = await getDocFromServer(doc(db, 'roomInvitations', `code_${code}`));
+      if (!snap.exists()) return null;
+      const inv = snap.data() as RoomInvitation;
+      if (!inv.isCode || inv.status !== 'active' || inv.expiresAt < Date.now()) return null;
+      const room = await this.getRoom(inv.roomId);
+      if (!room || room.status !== 'active' || room.joinCode !== code) return null;
+      return { ...inv, hostName: room.participants?.[room.hostId]?.displayName || inv.hostName, roomTitle: room.name };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Host renames the room */
+  async renameRoom(roomId: string, name: string): Promise<void> {
+    const clean = name.trim().slice(0, 40);
+    if (!clean) throw new Error('Please type a name.');
+    if (db) {
+      await updateDoc(doc(db, 'listeningRooms', roomId), { name: clean, customName: true, updatedAt: Date.now() });
+      return;
+    }
+    const room = await this.getRoom(roomId);
+    if (room) await this.saveRoom({ ...room, name: clean, customName: true, updatedAt: Date.now() });
+  }
+
   async revokeInvitation(inviteToken: string, hostId: string): Promise<void> {
     if (db) {
       try {
@@ -330,7 +407,7 @@ export class FriendsService {
   // JOIN REQUESTS & APPROVAL FLOW
   // ==========================================
 
-  async requestToJoin(invite: RoomInvitation, user: User): Promise<RoomJoinRequest> {
+  async requestToJoin(invite: RoomInvitation, user: User, joinCode?: string): Promise<RoomJoinRequest> {
     if (invite.hostId === user.id) {
       throw new Error('You cannot join your own room as a guest listener.');
     }
@@ -357,6 +434,7 @@ export class FriendsService {
       userDisplayName: user.displayName || user.email.split('@')[0],
       userEmail: user.email,
       userPhotoURL: sharedPhoto(user),
+      ...(joinCode ? { joinCode } : {}),
       status: 'pending',
       createdAt: now,
       updatedAt: now,
@@ -1026,6 +1104,11 @@ export class FriendsService {
     if (existing && existing.status === 'active' && !opts.fresh) {
       return existing;
     }
+    // A new session gets a new code; the old one stops working
+    if (existing?.joinCode) this.deleteRoomCode(existing.joinCode).catch(() => {});
+    if (existing?.customName && existing.name) {
+      roomName = existing.name;
+    }
 
     const now = Date.now();
     const hostParticipant: RoomParticipant = {
@@ -1041,6 +1124,7 @@ export class FriendsService {
     const newRoom: ListeningRoom = {
       id: roomId,
       name: roomName,
+      ...(existing?.customName ? { customName: true } : {}),
       hostId: host.id,
       hostName: host.displayName || host.email.split('@')[0],
       ...(sharedPhoto(host) ? { hostPhotoURL: sharedPhoto(host) } : {}),
@@ -1364,6 +1448,10 @@ export class FriendsService {
 
   async endRoom(roomId: string, hostId: string): Promise<void> {
     if (db) {
+      try {
+        const current = await this.getRoom(roomId);
+        if (current?.joinCode) await this.deleteRoomCode(current.joinCode);
+      } catch { /* the code expires by itself */ }
       await updateDoc(doc(db, 'listeningRooms', roomId), {
         status: 'ended',
         playbackState: 'paused',

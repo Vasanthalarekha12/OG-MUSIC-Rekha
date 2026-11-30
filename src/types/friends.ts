@@ -89,6 +89,10 @@ export interface ListeningRoom {
   maxCapacity?: number; // Default 10
   /** Latest command from a co-controller; the host's device executes it and broadcasts the result. */
   controlCommand?: RoomControlCommand | null;
+  /** 4-digit code friends can type to join straight away (host's phone lets them in) */
+  joinCode?: string;
+  /** The host gave the room their own name */
+  customName?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -103,11 +107,15 @@ export interface RoomInvitation {
   status: 'active' | 'revoked' | 'expired';
   createdAt: number;
   expiresAt: number;
+  /** This "invitation" is a 4-digit room code (document id code_1234) */
+  isCode?: boolean;
 }
 
 export interface RoomJoinRequest {
   id: string; // `${roomId}_${userId}`
   roomId: string;
+  /** Set when the guest typed the room code: the host's phone admits them without asking */
+  joinCode?: string;
   inviteToken: string;
   hostId: string;
   userId: string;

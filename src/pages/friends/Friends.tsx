@@ -28,7 +28,9 @@ import {
   ListMusic,
   Send,
   Clock,
-  ChevronDown,
+  Pencil,
+  KeyRound,
+  LogIn as JoinIcon,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFriends } from '../../contexts/FriendsContext';
@@ -81,11 +83,20 @@ export const Friends = () => {
     sendFriendRequest,
     respondToFriendRequest,
     cancelFriendRequest,
+    joinWithCode,
+    newRoomCode,
+    renameRoom,
   } = useFriends();
 
   const [friendEmail, setFriendEmail] = useState('');
-  // Room header: the list of people opens under the avatars
-  const [showPeople, setShowPeople] = useState(false);
+  // Room name editing (host)
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  // Join with a 4-digit code
+  const [codeInput, setCodeInput] = useState('');
+  const [codeJoining, setCodeJoining] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [isSendingFriendReq, setIsSendingFriendReq] = useState(false);
   const [friendReqMsg, setFriendReqMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -518,7 +529,6 @@ export const Friends = () => {
   // Always show the host's CURRENT name and photo (the room keeps an old copy from when it started)
   const liveHost = activeRoom?.participants?.[activeRoom.hostId];
   const hostName = liveHost?.displayName || activeRoom?.hostName || 'Host';
-  const hostPhoto = liveHost?.photoURL || activeRoom?.hostPhotoURL;
   const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
   const isOnline = (lastHeartbeat?: number) => Date.now() - (lastHeartbeat || 0) < 30000;
   const friendBadgeCount = incomingFriendRequests.length;
@@ -607,17 +617,86 @@ export const Friends = () => {
             {isCreatingRoom ? <RefreshCw size={24} className="animate-spin" /> : <Play size={24} fill="currentColor" />}
             {isCreatingRoom ? 'Starting…' : 'Start'}
           </button>
+
+          <div className="fr-or"><span>or join a friend's room</span></div>
+          <form
+            className="fr-code-join"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (codeJoining) return;
+              setCodeError(null);
+              setCodeJoining(true);
+              try {
+                await joinWithCode(codeInput);
+                setCodeInput('');
+              } catch (err) {
+                setCodeError(err instanceof Error ? err.message : 'Could not join. Try again.');
+              } finally {
+                setCodeJoining(false);
+              }
+            }}
+          >
+            <input
+              value={codeInput}
+              onChange={(e) => { setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setCodeError(null); }}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="• • • •"
+              aria-label="4-digit room code"
+              className="fr-code-input"
+              maxLength={4}
+            />
+            <button type="submit" className="fr-big-btn fr-big-btn-red" disabled={codeJoining || codeInput.length !== 4}>
+              {codeJoining ? <RefreshCw size={22} className="animate-spin" /> : <JoinIcon size={22} />}
+              {codeJoining ? 'Joining…' : 'Join'}
+            </button>
+          </form>
+          {codeError && <p className="fr-code-error" role="alert">{codeError}</p>}
         </div>
       )}
 
       {activeTab === 'room' && activeRoom && (
         <div className="fr-stack">
-          {/* Room header: whose room, who is here (tap to see everyone), leave / end */}
+          {/* Room header: name (host can rename), room code (host), then everyone in the room */}
           <div className="friends-card fr-room-head">
             <div className="fr-room-head-top">
-              {avatar(hostName, hostPhoto, 48)}
               <div style={{ minWidth: 0, flex: 1 }}>
-                <p className="fr-room-name">{isHost ? 'Your room' : `${firstName(hostName)}'s room`}</p>
+                {isHost && editingName ? (
+                  <form
+                    className="fr-rename"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      renameRoom(nameDraft)
+                        .then(() => setEditingName(false))
+                        .catch(err => showToast(err?.message || 'Could not rename. Try again.', 'error'));
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={nameDraft}
+                      maxLength={40}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Escape') setEditingName(false); }}
+                      aria-label="Room name"
+                      placeholder="Room name"
+                    />
+                    <button type="submit" className="fr-icon-btn fr-icon-btn-green" aria-label="Save name"><Check size={20} /></button>
+                    <button type="button" className="fr-icon-btn" aria-label="Cancel" onClick={() => setEditingName(false)}><X size={20} /></button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="fr-room-title"
+                    disabled={!isHost}
+                    onClick={() => { setNameDraft(activeRoom.customName ? activeRoom.name : ''); setEditingName(true); }}
+                    aria-label={isHost ? 'Rename room' : undefined}
+                  >
+                    <span className="fr-room-name">
+                      {activeRoom.customName ? activeRoom.name : isHost ? 'Your room' : `${firstName(hostName)}'s room`}
+                    </span>
+                    {isHost && <Pencil size={16} className="fr-room-title-pen" />}
+                  </button>
+                )}
                 <span className="active-room-status-badge"><span className="status-pulse-dot" /> LIVE</span>
               </div>
               <button
@@ -630,78 +709,89 @@ export const Friends = () => {
               </button>
             </div>
 
-            <button
-              type="button"
-              className="fr-people-strip"
-              onClick={() => setShowPeople(v => !v)}
-              aria-expanded={showPeople}
-            >
-              <span className="fr-avatar-stack" aria-hidden="true">
-                {participantsList.slice(0, 5).map(p => (
-                  <span key={p.id} className="fr-avatar-stack-item">{avatar(p.displayName, p.photoURL, 32)}</span>
-                ))}
-                {participantsList.length > 5 && <span className="fr-avatar-more">+{participantsList.length - 5}</span>}
-              </span>
-              <span className="fr-people-count">
-                <Users size={16} /> {participantsList.length} {participantsList.length === 1 ? 'person' : 'people'}
-              </span>
-              <span className="fr-people-toggle">
-                {isHost && participantsList.length > 1 ? 'Manage' : showPeople ? 'Hide' : 'See all'}
-                <ChevronDown size={18} style={{ transform: showPeople ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
-              </span>
-            </button>
-
-            {showPeople && (
-              <div className="fr-people fr-people-open">
-                {participantsList.map((p) => {
-                  const online = isOnline(p.lastHeartbeat);
-                  const isRoomHost = p.id === activeRoom.hostId;
-                  const isMe = p.id === user.id;
-                  return (
-                    <div key={p.id} className="fr-person-row">
-                      <div className="fr-person-left">
-                        <div style={{ position: 'relative' }}>
-                          {avatar(p.displayName, p.photoURL, 40)}
-                          <span className="fr-online-dot" style={{ background: online ? '#22c55e' : '#64748b' }} />
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                          <p className="fr-person-name">{p.displayName || 'Friend'}{isMe ? ' (you)' : ''}</p>
-                          <span className="fr-person-note">
-                            {isRoomHost ? <><Crown size={15} color="#f59e0b" /> Host</>
-                              : p.canControl ? <><SlidersHorizontal size={15} color="#4ade80" /> Can control</>
-                              : <><Headphones size={15} /> Listening</>}
-                          </span>
-                        </div>
-                      </div>
-                      {isHost && !isRoomHost && (
-                        <div className="fr-yes-no">
-                          <button
-                            type="button"
-                            className={`fr-chip-btn ${p.canControl ? 'on' : ''}`}
-                            onClick={() => setMemberControl(p.id, !p.canControl).catch(() => showToast('Could not change. Try again.', 'error'))}
-                            aria-pressed={Boolean(p.canControl)}
-                            title={p.canControl ? 'Take back control' : 'Let them control music'}
-                          >
-                            <SlidersHorizontal size={18} /> {p.canControl ? 'On' : 'Off'}
-                          </button>
-                          <button
-                            type="button"
-                            className="fr-round-btn fr-round-ghost"
-                            onClick={() => kickParticipant(p.id)}
-                            aria-label="Remove from room"
-                            title="Remove from room"
-                          >
-                            <X size={20} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-                {isHost && participantsList.length > 1 && (
-                  <p className="fr-hint"><SlidersHorizontal size={14} /> On = they can also play, pause and change songs</p>
-                )}
+            {isHost && (
+              <div className="fr-code-row">
+                <div style={{ minWidth: 0 }}>
+                  <p className="fr-code-label"><KeyRound size={15} /> Room code</p>
+                  <p className="fr-code-hint">Friends type this to join</p>
+                </div>
+                <button
+                  type="button"
+                  className="fr-code-digits"
+                  disabled={!activeRoom.joinCode}
+                  onClick={async () => {
+                    if (!activeRoom.joinCode) return;
+                    try { await navigator.clipboard.writeText(activeRoom.joinCode); setCodeCopied(true); setTimeout(() => setCodeCopied(false), 1800); } catch { /* ignore */ }
+                  }}
+                  aria-label={activeRoom.joinCode ? `Room code ${activeRoom.joinCode.split('').join(' ')}, tap to copy` : 'Making a code'}
+                >
+                  {activeRoom.joinCode ? (codeCopied ? 'Copied' : activeRoom.joinCode) : '····'}
+                </button>
+                <button
+                  type="button"
+                  className="fr-icon-btn"
+                  onClick={() => newRoomCode().then(() => showToast('New code ready', 'success')).catch(err => showToast(err?.message || 'Try again', 'error'))}
+                  aria-label="New code"
+                  title="New code (the old one stops working)"
+                >
+                  <RefreshCw size={18} />
+                </button>
               </div>
+            )}
+
+            <p className="fr-people-title"><Users size={17} /> People ({participantsList.length})</p>
+            <div className="fr-people">
+              {participantsList.map((p) => {
+                const online = isOnline(p.lastHeartbeat);
+                const isRoomHost = p.id === activeRoom.hostId;
+                const isMe = p.id === user.id;
+                return (
+                  <div key={p.id} className="fr-person-row">
+                    <div className="fr-person-left">
+                      <div style={{ position: 'relative' }}>
+                        {avatar(p.displayName, p.photoURL, 40)}
+                        <span className="fr-online-dot" style={{ background: online ? '#22c55e' : '#64748b' }} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <p className="fr-person-name">{p.displayName || 'Friend'}{isMe ? ' (you)' : ''}</p>
+                        <span className="fr-person-note">
+                          {isRoomHost ? <><Crown size={15} color="#f59e0b" /> Host</>
+                            : p.canControl ? <><SlidersHorizontal size={15} color="#4ade80" /> Can control</>
+                            : <><Headphones size={15} /> Listening</>}
+                        </span>
+                      </div>
+                    </div>
+                    {isHost && !isRoomHost && (
+                      <div className="fr-yes-no">
+                        <button
+                          type="button"
+                          className={`fr-chip-btn ${p.canControl ? 'on' : ''}`}
+                          onClick={() => setMemberControl(p.id, !p.canControl).catch(() => showToast('Could not change. Try again.', 'error'))}
+                          aria-pressed={Boolean(p.canControl)}
+                          title={p.canControl ? 'Take back control' : 'Let them control music'}
+                        >
+                          <SlidersHorizontal size={18} /> {p.canControl ? 'On' : 'Off'}
+                        </button>
+                        <button
+                          type="button"
+                          className="fr-round-btn fr-round-ghost"
+                          onClick={() => kickParticipant(p.id)}
+                          aria-label="Remove from room"
+                          title="Remove from room"
+                        >
+                          <X size={20} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {isHost && participantsList.length > 1 && (
+              <p className="fr-hint"><SlidersHorizontal size={14} /> On = they can also play, pause and change songs</p>
+            )}
+            {isHost && participantsList.length === 1 && (
+              <p className="fr-hint">Share the code or the WhatsApp link below to bring friends in</p>
             )}
           </div>
 

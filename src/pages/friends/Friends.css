@@ -884,3 +884,51 @@
   .fr-tabs .friends-tab-btn { font-size: 0.95rem; gap: 6px; min-height: 50px; padding: 8px 8px; }
   .fr-tabs .friends-tab-btn svg { width: 19px; height: 19px; flex-shrink: 0; }
 }
+
+/* ---------- Room name (tap to rename), room code, people ---------- */
+.fr-room-title {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  background: none; border: none; padding: 0; margin: 0 0 6px; color: inherit; text-align: left; cursor: pointer;
+}
+.fr-room-title:disabled { cursor: default; }
+.fr-room-title .fr-room-name { margin: 0; font-size: 1.3rem; }
+.fr-room-title-pen { color: var(--text-secondary, rgba(255,255,255,0.6)); flex-shrink: 0; }
+.fr-rename { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.fr-rename input {
+  flex: 1; min-width: 0; height: 42px; padding: 0 12px; border-radius: 12px;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #fff;
+  font-size: 16px; font-weight: 700; outline: none;
+}
+.fr-icon-btn {
+  width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; border: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.08); color: #fff;
+}
+.fr-icon-btn-green { background: #16a34a; }
+
+.fr-code-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 14px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+}
+.fr-code-row > div { flex: 1; }
+.fr-code-label { margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 0.95rem; color: #fff; }
+.fr-code-hint { margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary, rgba(255,255,255,0.6)); }
+.fr-code-digits {
+  flex-shrink: 0; min-width: 96px; height: 44px; padding: 0 12px; border-radius: 12px; cursor: pointer;
+  background: var(--brand-red, #ff1616); color: #fff; border: none;
+  font-size: 1.45rem; font-weight: 900; letter-spacing: 0.22em; font-variant-numeric: tabular-nums;
+}
+.fr-people-title { margin: 4px 0 0; display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 1rem; color: #fff; }
+
+/* Join with a code (start screen) */
+.fr-or { width: 100%; display: flex; align-items: center; gap: 10px; color: var(--text-secondary, rgba(255,255,255,0.6)); font-size: 0.9rem; margin-top: 8px; }
+.fr-or::before, .fr-or::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.12); }
+.fr-code-join { display: flex; gap: 10px; width: 100%; max-width: 360px; }
+.fr-code-input {
+  flex: 1; min-width: 0; height: 56px; border-radius: 16px; text-align: center;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #fff;
+  font-size: 1.6rem; font-weight: 900; letter-spacing: 0.4em; outline: none;
+}
+.fr-code-input:focus { border-color: var(--brand-red, #ff1616); }
+.fr-code-error { margin: 0; color: #f87171; font-size: 0.92rem; font-weight: 600; }

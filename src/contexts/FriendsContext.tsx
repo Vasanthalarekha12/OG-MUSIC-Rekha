@@ -48,6 +48,12 @@ interface FriendsContextType {
   copyInviteLink: () => Promise<boolean>;
   shareOnWhatsApp: () => void;
   requestJoinRoom: (invite: RoomInvitation) => Promise<void>;
+  /** Join a room by typing its 4-digit code (no waiting for the host to tap anything) */
+  joinWithCode: (code: string) => Promise<void>;
+  /** Host: give the room a new code (the old one stops working) */
+  newRoomCode: () => Promise<void>;
+  /** Host: rename the room */
+  renameRoom: (name: string) => Promise<void>;
   joinRoomSession: (roomId: string) => Promise<boolean>;
   setJoinRequestStatus: (status: 'idle' | 'pending' | 'accepted' | 'rejected') => void;
   acceptJoinRequest: (req: RoomJoinRequest) => Promise<void>;
@@ -101,7 +107,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     ? allPendingRequests.filter(r =>
         r.status === 'pending' &&
         r.roomId === activeRoom.id &&
-        !activeRoom.participants?.[r.userId])
+        !activeRoom.participants?.[r.userId] &&
+        !(r.joinCode && r.joinCode === activeRoom.joinCode)) // let in automatically, see below
     : [];
 
   const isApplyingRemoteSyncRef = useRef(false);
@@ -953,6 +960,78 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
+  const joinWithCode = async (rawCode: string): Promise<void> => {
+    if (!user) throw new Error('Please sign in first.');
+    const code = rawCode.replace(/\D/g, '');
+    if (code.length !== 4) throw new Error('Type the 4-digit code.');
+    const inv = await friendsService.findRoomByCode(code);
+    if (!inv) throw new Error('No room with this code. Check the number and try again.');
+    if (inv.hostId === user.id) throw new Error('This is your own room.');
+    if (activeRoom?.id === inv.roomId) return;
+    await friendsService.requestToJoin(inv, user, code);
+    // The host's phone lets us in within a moment
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      let unsub: () => void = () => {};
+      const finish = (err?: Error) => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        unsub();
+        if (err) reject(err); else resolve();
+      };
+      const timer = window.setTimeout(
+        () => finish(new Error("The room didn't answer. Ask the host to keep the app open and try again.")),
+        15000,
+      );
+      unsub = friendsService.subscribeToMyRequest(inv.roomId, user.id, async (r) => {
+        if (r?.status === 'accepted') {
+          const ok = await joinRoomSession(inv.roomId);
+          finish(ok ? undefined : new Error('Could not open the room. Please try again.'));
+        } else if (r?.status === 'rejected') {
+          finish(new Error('The host did not let you in.'));
+        }
+      });
+    });
+  };
+
+  const newRoomCode = async (): Promise<void> => {
+    if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
+    const code = await friendsService.assignRoomCode(activeRoom, user);
+    if (!code) throw new Error('Could not make a new code. Try again.');
+  };
+
+  const renameRoom = async (name: string): Promise<void> => {
+    if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
+    await friendsService.renameRoom(activeRoom.id, name);
+  };
+
+  // Host: every room gets a 4-digit code
+  const assigningCodeRef = useRef(false);
+  useEffect(() => {
+    if (!isHost || !activeRoom || !user || activeRoom.joinCode || assigningCodeRef.current) return;
+    assigningCodeRef.current = true;
+    friendsService.assignRoomCode(activeRoom, user)
+      .catch(() => {})
+      .finally(() => { assigningCodeRef.current = false; });
+  }, [isHost, activeRoom?.id, activeRoom?.joinCode, user]);
+
+  // Host: people who typed the right code come straight in (no Let in / Say no)
+  const codeAdmittedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isHost || !activeRoom?.joinCode || !user) return;
+    for (const req of allPendingRequests) {
+      if (req.status !== 'pending' || req.roomId !== activeRoom.id) continue;
+      if (req.joinCode !== activeRoom.joinCode) continue;
+      const key = `${req.id}_${req.createdAt}`;
+      if (codeAdmittedRef.current.has(key)) continue;
+      codeAdmittedRef.current.add(key);
+      friendsService.respondToRequest(req, user, true)
+        .then(() => showToast(`${req.userDisplayName || 'A friend'} joined with the code`, 'success'))
+        .catch(() => { codeAdmittedRef.current.delete(key); });
+    }
+  }, [isHost, activeRoom?.id, activeRoom?.joinCode, user, allPendingRequests]);
+
   const acceptJoinRequest = async (req: RoomJoinRequest): Promise<void> => {
     if (!user) return;
     const updatedRoom = await friendsService.respondToRequest(req, user, true);
@@ -1056,6 +1135,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         copyInviteLink,
         shareOnWhatsApp,
         requestJoinRoom,
+        joinWithCode,
+        newRoomCode,
+        renameRoom,
         acceptJoinRequest,
         rejectJoinRequest,
         removeFriend,
