@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import ogLogo from '../../assets/brand/og-music-logo.png';
+// Transparent, tightly-cropped mark: no black box behind the logo, and it fills its height
+import ogLogo from '../../assets/brand/og-music-logo-mark.webp';
 
 export interface BrandLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'hero' | 'loader';
@@ -14,9 +15,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   linkHome = false 
 }) => {
   const heights = {
-    sm: 28,
-    md: 38,
-    lg: 56,
+    sm: 30,
+    md: 36,
+    lg: 48,
     xl: 72,
     hero: 96,
     loader: 120,
@@ -54,7 +55,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
             maxHeight: `${height}px`,
             objectFit: 'contain',
             display: 'block',
-            filter: 'drop-shadow(0 4px 16px rgba(220, 38, 38, 0.25))'
+            background: 'transparent',
           }}
           onError={(e) => {
             // High-contrast emergency fallback if asset path is momentarily broken

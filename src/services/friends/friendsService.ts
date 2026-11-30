@@ -93,6 +93,14 @@ function slimQueue(queue: QueueItem[] | undefined): QueueItem[] {
   return (queue || []).slice(0, 50).map(q => ({ id: q.id, song: slimSong(q.song) as Song }));
 }
 
+/** Up to 50 queue songs around the playing one (10 before it), with the index inside that window */
+function queueWindow(queue: QueueItem[], index: number): { queue: QueueItem[]; index: number } {
+  const all = queue || [];
+  const i = Math.max(0, Math.min(index, all.length - 1));
+  const start = Math.max(0, Math.min(i - 10, all.length - 50));
+  return { queue: slimQueue(all.slice(start, start + 50)), index: all.length ? i - start : 0 };
+}
+
 // Local storage keys for testing / offline fallback
 const LS_ROOMS = 'og_music_ls_rooms';
 const LS_INVITES = 'og_music_ls_invites';
@@ -956,8 +964,14 @@ export class FriendsService {
       }
       if (update.playbackState !== undefined) patch.playbackState = update.playbackState;
       if (update.basePosition !== undefined) patch.basePosition = Math.max(0, update.basePosition);
-      if (update.queue !== undefined) patch.queue = slimQueue(update.queue);
-      if (update.queueIndex !== undefined) patch.queueIndex = update.queueIndex;
+      if (update.queue !== undefined) {
+        // Long queues: keep a window around the playing song so listeners always see the right one
+        const win = queueWindow(update.queue, update.queueIndex ?? 0);
+        patch.queue = win.queue;
+        patch.queueIndex = win.index;
+      } else if (update.queueIndex !== undefined) {
+        patch.queueIndex = update.queueIndex;
+      }
       if (update.shuffleEnabled !== undefined) patch.shuffleEnabled = update.shuffleEnabled;
       if (update.repeatMode !== undefined) patch.repeatMode = update.repeatMode;
 

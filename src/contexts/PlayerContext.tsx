@@ -94,12 +94,15 @@ interface PlayerContextType {
   remoteResume: (position?: number) => void;
   remotePause: (position?: number) => void;
   remoteSeek: (position: number) => void;
+  /** Listener: take the room's queue without reloading the song that is already loaded */
+  remoteSyncQueue: (queue: QueueItem[], queueIndex: number) => void;
   addToQueue: (song: Song) => void;
   playNext: (song: Song) => void;
   removeFromQueue: (id: string) => void;
   clearQueue: () => void;
   reorderQueue: (startIndex: number, endIndex: number) => void;
-  jumpToQueue: (index: number) => void;
+  /** `song` = the same queue song with its video already found (skips the lookup) */
+  jumpToQueue: (index: number, song?: Song) => void;
   toggleShuffle: () => void;
   toggleRepeat: () => void;
 }
@@ -172,6 +175,28 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const ytPlayerRef = useRef<YouTubePlayer | null>(null);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+
+  /**
+   * A listener with control applies pause / play / seek on their own device at once
+   * (no waiting for the round trip through the host), while the command goes to the host.
+   * The host then lines the whole room up with this device's position.
+   */
+  const applyLocally = (action: 'PAUSE' | 'RESUME' | 'SEEK', time?: number) => {
+    const isYt = currentTrackRef.current?.sourceType === 'youtube';
+    if (action === 'SEEK' && typeof time === 'number') {
+      const t = Math.max(0, time);
+      if (isYt) ytPlayerRef.current?.seekTo(t, true);
+      else { try { audioEngine.audio.currentTime = t; } catch {} }
+      setCurrentTime(t);
+    } else if (action === 'PAUSE') {
+      if (isYt) ytPlayerRef.current?.pauseVideo();
+      else audioEngine.audio.pause();
+      setIsPlaying(false);
+    } else if (action === 'RESUME') {
+      if (isYt) ytPlayerRef.current?.playVideo();
+      else audioEngine.audio.play().catch(() => {});
+    }
+  };
   // Listeners keep normal speed so they stay in sync with the room
   const setPlaybackRate = useCallback((rate: number) => {
     if (isListenerMode) return;
@@ -363,7 +388,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
             if (dur && duration !== dur) setDuration(dur);
           } catch(e) {}
         }
-      }, 500);
+      }, 250);
     }
     return () => clearInterval(interval);
   }, [isPlaying, currentTrack, duration]);
@@ -623,7 +648,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [loadAndPlayTrack, isListenerMode]);
 
   const pause = useCallback(() => {
-    if (isListenerMode) { sendRemote({ action: 'PAUSE' }); return; }
+    if (isListenerMode) { if (sendRemote({ action: 'PAUSE' })) applyLocally('PAUSE'); return; }
     if (currentTrack?.sourceType === 'youtube') {
       if (ytPlayerRef.current) ytPlayerRef.current.pauseVideo();
     } else {
@@ -645,7 +670,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const togglePlay = useCallback(() => {
     if (isListenerMode) {
-      sendRemote({ action: isPlaying ? 'PAUSE' : 'RESUME' });
+      const action = isPlaying ? 'PAUSE' : 'RESUME';
+      if (sendRemote({ action })) applyLocally(action);
       return;
     }
     if (isPlaying) {
@@ -730,7 +756,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
 
   const seek = useCallback((time: number, isInternalSync: boolean = false) => {
     if (isListenerMode && !isInternalSync) {
-      sendRemote({ action: 'SEEK', position: time });
+      if (sendRemote({ action: 'SEEK', position: time })) applyLocally('SEEK', time);
       return;
     }
     if (currentTrack?.sourceType === 'youtube') {
@@ -929,11 +955,12 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [isListenerMode, currentTrack, queue, queueIndex, currentTime, isShuffle, repeatMode]);
 
-  const jumpToQueue = useCallback((index: number) => {
+  const jumpToQueue = useCallback((index: number, song?: Song) => {
     if (isListenerMode) { sendRemote({ action: 'JUMP', index, itemId: queue[index]?.id }); return; }
     if (queue[index]) {
       setQueueIndex(index);
-      loadAndPlayTrack(queue[index].song);
+      const item = queue[index].song;
+      loadAndPlayTrack(song && song.id === item.id ? { ...item, ...song } : item);
     }
   }, [isListenerMode, queue, loadAndPlayTrack]);
 
@@ -1037,6 +1064,13 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     }
     loadAndPlayTrack(song, startAt, shouldPlay);
   }, [loadAndPlayTrack]);
+
+  const remoteSyncQueue = useCallback((remoteQueue: QueueItem[], remoteQueueIndex: number) => {
+    if (remoteQueue && remoteQueue.length > 0) {
+      setQueue(remoteQueue);
+      setQueueIndex(remoteQueueIndex >= 0 ? remoteQueueIndex : 0);
+    }
+  }, []);
 
   const remoteSeek = useCallback((position: number) => {
     const t = Math.max(0, position);
@@ -1147,6 +1181,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
         remoteResume,
         remotePause,
         remoteSeek,
+        remoteSyncQueue,
         addToQueue,
         playNext,
         removeFromQueue,

@@ -180,10 +180,22 @@ class FullTrackResolver {
     return this.getCacheKey(normalize(song.title), normalize(song.artistName || ''));
   }
 
+  // Lookups already running, so the same song asked for twice at once is searched only once
+  private inflight = new Map<string, Promise<string | null>>();
+
   /**
    * Resolves a full-length playable YouTube video ID for any track
    */
-  public async resolveFullTrack(song: Song): Promise<string | null> {
+  public resolveFullTrack(song: Song): Promise<string | null> {
+    const key = `${song.id}|${song.youtubeId || ''}|${this.keyForSong(song)}`;
+    const running = this.inflight.get(key);
+    if (running) return running;
+    const job = this.resolveUncached(song).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, job);
+    return job;
+  }
+
+  private async resolveUncached(song: Song): Promise<string | null> {
     // If the track is already a YouTube track
     if (song.sourceType === 'youtube' && song.id && YT_ID_RE.test(song.id) && !this.badIds.has(song.id)) {
       return song.id;

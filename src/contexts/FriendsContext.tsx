@@ -5,7 +5,8 @@ import { usePlayer } from './PlayerContext';
 import type { RemoteControlRequest } from './PlayerContext';
 import { showToast } from '../components/ui/Toast';
 import { friendsService, getServerClockOffset, toMillis } from '../services/friends/friendsService';
-import type { User, Song } from '../types';
+import { fullTrackResolver } from '../services/audio/fullTrackResolver';
+import type { User, Song, QueueItem } from '../types';
 import type {
   ListeningRoom,
   RoomInvitation,
@@ -95,6 +96,26 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     : [];
 
   const isApplyingRemoteSyncRef = useRef(false);
+  // Last pause/play/seek this device did itself (listener with control), so the room echo doesn't redo it
+  const optimisticRef = useRef<{ action: 'PAUSE' | 'RESUME' | 'SEEK'; at: number } | null>(null);
+  const lastSeekTimestampRef = useRef<number>(0);
+  // Song this device started loading itself (listener with control) and is waiting for the room to confirm
+  const pendingTrackRef = useRef<{ id: string; at: number } | null>(null);
+  const lastAppliedTrackKeyRef = useRef<string | null>(null);
+  const lastAppliedVersionRef = useRef<number>(-1);
+  // Bumped to make the listener re-apply the room state (e.g. after a command could not be sent)
+  const [resyncTick, setResyncTick] = useState(0);
+  const resyncFromRoom = () => {
+    optimisticRef.current = null;
+    pendingTrackRef.current = null;
+    lastAppliedVersionRef.current = -1;
+    setResyncTick(t => t + 1);
+  };
+  // playerRef always holds the latest player state, so broadcasts never send a stale queue/position.
+  const playerRef = useRef(player);
+  useEffect(() => {
+    playerRef.current = player;
+  });
 
   // Sync listener mode to player to prevent independent queue progression
   useEffect(() => {
@@ -112,22 +133,127 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
     setRemoteControlSender((request: RemoteControlRequest) => {
+      const p = playerRef.current;
       // Long lists: send a 50-song window around the tapped song so the right one plays
-      let req = request;
+      let req: RemoteControlRequest = request;
       if (req.action === 'PLAY_LIST' && req.songs.length > 50) {
         const start = Math.max(0, Math.min(req.index - 10, req.songs.length - 50));
         req = { action: 'PLAY_LIST', songs: req.songs.slice(start, start + 50), index: req.index - start };
       }
-      const command: RoomControlCommand = {
-        ...req,
-        id: `${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        by: user.id,
-        byName: user.displayName || (user.email || 'Friend').split('@')[0],
-        createdAt: Date.now(),
+      const tappedAt = Date.now();
+      const offset = getServerClockOffset();
+
+      // Song changes: work out here which song will play, so this phone shows and loads it at once.
+      // Next / previous become a jump to that exact queue song, so the host plays the same one.
+      const q = p.queue;
+      const qi = p.queueIndex;
+      let target: { song: Song; queue: QueueItem[]; index: number } | null = null;
+      const jumpTo = (at: number) => {
+        req = { action: 'JUMP', index: at, itemId: q[at].id };
+        target = { song: q[at].song, queue: q, index: at };
       };
-      friendsService.sendControlCommand(roomIdForControl, command).catch(() => {
-        showToast('Could not reach the room. Please try again.', 'error');
-      });
+      switch (req.action) {
+        case 'PLAY_SONG': {
+          const song = req.song;
+          const at = q.findIndex(item => item.song.id === song.id);
+          target = at >= 0
+            ? { song, queue: q, index: at }
+            : { song, queue: [{ id: `${tappedAt}`, song }], index: 0 };
+          break;
+        }
+        case 'PLAY_LIST': {
+          const at = Math.min(Math.max(req.index, 0), req.songs.length - 1);
+          if (at >= 0) {
+            target = {
+              song: req.songs[at],
+              queue: req.songs.map((song, n) => ({ id: `${tappedAt}_${n}`, song })),
+              index: at,
+            };
+          }
+          break;
+        }
+        case 'JUMP': {
+          const itemId = req.itemId;
+          const at = itemId ? q.findIndex(item => item.id === itemId) : req.index;
+          if (at >= 0 && q[at]) target = { song: q[at].song, queue: q, index: at };
+          break;
+        }
+        case 'NEXT': {
+          if (p.isShuffle && q.length > 1) {
+            let at = qi;
+            for (let n = 0; n < 10 && at === qi; n++) at = Math.floor(Math.random() * q.length);
+            if (at !== qi) jumpTo(at);
+          } else if (qi < q.length - 1) {
+            jumpTo(qi + 1);
+          } else if (p.repeatMode === 'all' && q.length > 0) {
+            jumpTo(0);
+          }
+          // else: end of the queue — the host finds more songs and everyone follows
+          break;
+        }
+        case 'PREVIOUS': {
+          if (p.currentTime <= 3 && qi > 0) jumpTo(qi - 1);
+          else if (p.currentTime <= 3 && p.repeatMode === 'all' && q.length > 1) jumpTo(q.length - 1);
+          else {
+            // Previous early in a song = back to its start
+            req = { action: 'SEEK', position: 0 };
+            p.remoteSeek(0);
+          }
+          break;
+        }
+      }
+
+      if (req.action === 'PAUSE' || req.action === 'RESUME' || req.action === 'SEEK') {
+        // This device already did it (see applyLocally); don't let the room echo redo it
+        optimisticRef.current = { action: req.action, at: tappedAt };
+        lastSeekTimestampRef.current = tappedAt;
+      }
+
+      const send = (extra: Partial<RoomControlCommand> = {}) => {
+        const command: RoomControlCommand = {
+          ...req,
+          ...extra,
+          ...(offset !== null ? { serverAt: tappedAt + offset } : {}),
+          id: `${user.id}_${tappedAt}_${Math.random().toString(36).slice(2, 7)}`,
+          by: user.id,
+          byName: user.displayName || (user.email || 'Friend').split('@')[0],
+          createdAt: tappedAt,
+        };
+        friendsService.sendControlCommand(roomIdForControl, command).catch(() => {
+          showToast('Could not reach the room. Please try again.', 'error');
+          // Undo what this phone did on its own and follow the room again
+          resyncFromRoom();
+        });
+      };
+
+      const t = target as { song: Song; queue: QueueItem[]; index: number } | null;
+      if (t) {
+        // Show and load the new song right away (paused at 0:00); it starts together with the room
+        pendingTrackRef.current = { id: t.song.id, at: tappedAt };
+        optimisticRef.current = null;
+        lastSeekTimestampRef.current = tappedAt;
+        p.remotePlayTrack(t.song, 0, false, t.queue, t.index);
+        // Find the video here and hand it to the host, so the host skips the search and
+        // everybody plays exactly the same video
+        const found = Promise.race([
+          fullTrackResolver.resolveFullTrack(t.song).catch(() => null),
+          new Promise<null>(resolve => window.setTimeout(() => resolve(null), 4000)),
+        ]);
+        found.then(ytId => {
+          const song: Song = ytId ? { ...t.song, youtubeId: ytId, sourceType: 'youtube' } : t.song;
+          if (req.action === 'PLAY_LIST') {
+            const at = t.index;
+            send({ songs: req.songs.map((s, n) => (n === at ? song : s)) });
+          } else {
+            send({ song });
+          }
+        });
+      } else if (req.action === 'PAUSE' || req.action === 'RESUME') {
+        // Send exactly where this device is, so the host pauses / resumes on the same spot
+        p.getExactTime().then(pos => send({ position: pos })).catch(() => send());
+      } else {
+        send();
+      }
     });
     return () => setRemoteControlSender(null);
   }, [listenerHasControl, roomIdForControl, user, setRemoteControlSender]);
@@ -261,13 +387,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   }, [activeRoom?.id, user, player.playbackVerifiedState]);
 
   // 5. HOST BROADCASTER: Broadcasts playback commands authoritatively
-  // playerRef always holds the latest player state, so broadcasts never send a stale queue/position.
-  const playerRef = useRef(player);
-  useEffect(() => {
-    playerRef.current = player;
-  });
-
   const lastTrackIdRef = useRef<string | null>(null);
+  // Position a co-controller paused at; used by the next PAUSE broadcast instead of the host's own time
+  const hostPositionOverrideRef = useRef<number | null>(null);
 
   const pushHostState = async (
     reason: string,
@@ -308,7 +430,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     // Direct imperative action broadcast hook (fires on PLAY, PAUSE, SEEK, TRACK_CHANGE, QUEUE_CHANGE)
     player.setOnPlaybackBroadcast((cmd) => {
       if (isApplyingRemoteSyncRef.current) return;
-      // Let React commit the queue/index state first, then read the latest values via playerRef
+      // Pause / play / seek go out right away; queue & track changes wait for React to commit first
+      const quick = cmd.type === 'PAUSE' || cmd.type === 'PLAY' || cmd.type === 'SEEK';
       window.setTimeout(() => {
         switch (cmd.type) {
           case 'TRACK_CHANGE':
@@ -316,10 +439,18 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
             // starts them the moment the host's audio actually begins (no head start while host buffers).
             pushHostStateRef.current('TRACK_CHANGE', { track: cmd.track, playbackState: 'paused', position: 0 });
             break;
-          case 'PAUSE':
-            // Exact engine time (the polled cmd.position can be ~0.5s stale)
-            pushHostStateRef.current('PAUSE', { track: cmd.track, playbackState: 'paused' });
+          case 'PAUSE': {
+            // Exact engine time (the polled cmd.position can be ~0.5s stale), or the spot a
+            // co-controller paused at
+            const override = hostPositionOverrideRef.current;
+            hostPositionOverrideRef.current = null;
+            pushHostStateRef.current('PAUSE', {
+              track: cmd.track,
+              playbackState: 'paused',
+              ...(override !== null ? { position: override } : {}),
+            });
             break;
+          }
           case 'PLAY':
             pushHostStateRef.current('PLAY', { track: cmd.track, playbackState: 'playing' });
             break;
@@ -329,7 +460,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           default:
             pushHostStateRef.current('QUEUE_CHANGE', { track: cmd.track });
         }
-      }, 80);
+      }, quick ? 0 : 80);
     });
 
     return () => {
@@ -376,6 +507,11 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       // Only members who still have permission (and are still in the room)
       if (!room?.participants?.[cmd.by]?.canControl) return;
       const p = playerRef.current;
+      // How long the command took to get here (server-clock based, so phone clock errors don't matter)
+      const offset = getServerClockOffset();
+      const travel = typeof cmd.serverAt === 'number' && offset !== null
+        ? Math.min(3, Math.max(0, (Date.now() + offset - cmd.serverAt) / 1000))
+        : 0.3;
       switch (cmd.action) {
         case 'PLAY_SONG':
           if (cmd.song) {
@@ -391,10 +527,23 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           }
           break;
         case 'PAUSE':
-          if (p.isPlaying) p.pause();
+          if (p.isPlaying) {
+            // Stop on the exact spot the member paused at (when close), so nobody jumps
+            // (seek first, then pause: a seek while paused can leave YouTube stuck "buffering")
+            const pos = cmd.position;
+            if (typeof pos === 'number' && Math.abs(p.currentTime - pos) < 6) {
+              hostPositionOverrideRef.current = pos;
+              if (Math.abs(p.currentTime - pos) > 0.3) p.remoteSeek(pos);
+            }
+            p.pause();
+          }
           break;
         case 'RESUME':
-          if (!p.isPlaying) p.togglePlay();
+          if (!p.isPlaying) {
+            // The member's phone started playing `travel` seconds ago from `position`: join them there
+            if (typeof cmd.position === 'number') p.remoteSeek(cmd.position + travel);
+            p.togglePlay();
+          }
           break;
         case 'NEXT':
           p.next();
@@ -403,7 +552,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           p.previous();
           break;
         case 'SEEK':
-          if (typeof cmd.position === 'number') p.seek(cmd.position);
+          if (typeof cmd.position === 'number') p.seek(cmd.position + (p.isPlaying ? travel : 0));
           break;
         case 'ADD_TO_QUEUE':
           if (cmd.song) {
@@ -421,7 +570,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           // Find the song by its queue id: the host's queue may have shifted since the tap
           const byId = cmd.itemId ? p.queue.findIndex(q => q.id === cmd.itemId) : -1;
           const target = byId >= 0 ? byId : cmd.index;
-          if (typeof target === 'number' && target >= 0) p.jumpToQueue(target);
+          if (typeof target === 'number' && target >= 0) p.jumpToQueue(target, cmd.song);
           break;
         }
       }
@@ -429,9 +578,6 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   }, [hostRoomId]);
 
   // 6. LISTENER RECONCILIATION: follow the host's authoritative state
-  const lastAppliedTrackKeyRef = useRef<string | null>(null);
-  const lastAppliedVersionRef = useRef<number>(-1);
-  const lastSeekTimestampRef = useRef<number>(0);
   const activeRoomRef = useRef(activeRoom);
   useEffect(() => {
     activeRoomRef.current = activeRoom;
@@ -461,36 +607,74 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     if (!room || !room.currentTrack) return;
     const version = room.stateVersion || 0;
     if (version === lastAppliedVersionRef.current) return;
-    lastAppliedVersionRef.current = version;
 
     const p = playerRef.current;
     const remoteTrack = room.currentTrack;
+
+    // This phone already started loading a song it picked: ignore room updates that still
+    // describe the old song until the host switches (re-checked when the wait runs out)
+    const pending = pendingTrackRef.current;
+    if (pending) {
+      const waited = Date.now() - pending.at;
+      if (remoteTrack.id === pending.id) {
+        pendingTrackRef.current = null;
+      } else if (waited < 12000) {
+        const timer = window.setTimeout(() => setResyncTick(t => t + 1), 12000 - waited + 50);
+        return () => window.clearTimeout(timer);
+      } else {
+        pendingTrackRef.current = null;
+      }
+    }
+    lastAppliedVersionRef.current = version;
+
     const shouldPlay = room.playbackState === 'playing';
     const expected = expectedHostPosition(room);
     isApplyingRemoteSyncRef.current = true;
 
-    // a) Track changed (or first sync after joining)
-    if (trackKey(remoteTrack) !== lastAppliedTrackKeyRef.current || p.currentTrack?.id !== remoteTrack.id) {
+    const isNewTrack = trackKey(remoteTrack) !== lastAppliedTrackKeyRef.current || p.currentTrack?.id !== remoteTrack.id;
+    // Same song & same video already loaded here (we picked it ourselves): no reload needed
+    const alreadyLoaded = Boolean(
+      remoteTrack.youtubeId &&
+      p.currentTrack?.id === remoteTrack.id &&
+      p.currentTrack?.youtubeId === remoteTrack.youtubeId
+    );
+
+    if (isNewTrack && !alreadyLoaded) {
+      // a) Track changed (or first sync after joining)
       lastAppliedTrackKeyRef.current = trackKey(remoteTrack);
       p.remotePlayTrack(remoteTrack, expected, shouldPlay, room.queue, room.queueIndex);
       lastSeekTimestampRef.current = Date.now();
-    } else if (!shouldPlay) {
-      // b) Host paused
-      p.remotePause(room.basePosition || 0);
+      window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
+      return;
+    }
+    lastAppliedTrackKeyRef.current = trackKey(remoteTrack);
+    // Keep the up-next list identical to the host's (songs added, reordered, removed)
+    p.remoteSyncQueue(room.queue || [], room.queueIndex ?? 0);
+
+    if (!shouldPlay) {
+      // b) Host paused. Only move if we're noticeably off (a needless seek causes a stutter)
+      const basePos = room.basePosition || 0;
+      if (Math.abs(p.currentTime - basePos) > 0.4) p.remotePause(basePos);
+      else p.remotePause();
     } else {
       // c) Host playing: resume if needed, and honour explicit seeks immediately
       const isSeekCmd = (room.lastCommandId || '').startsWith('SEEK');
+      const mine = optimisticRef.current;
+      const justPressedPlay = Boolean(mine && mine.action === 'RESUME' && Date.now() - mine.at < 4000);
       if (!p.isPlaying) {
-        // Lead compensates for the engine's start-up latency after resume
-        p.remoteResume(expected + 0.35);
-        lastSeekTimestampRef.current = Date.now();
-      } else if (isSeekCmd) {
+        // (If we pressed play ourselves a moment ago, the engine is still starting: leave it)
+        if (!justPressedPlay) {
+          // Lead compensates for the engine's start-up latency after resume
+          p.remoteResume(expected + 0.35);
+          lastSeekTimestampRef.current = Date.now();
+        }
+      } else if (isSeekCmd && Math.abs(p.currentTime - expected) > 0.6) {
         p.remoteSeek(expected);
         lastSeekTimestampRef.current = Date.now();
       }
     }
     window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
-  }, [isListener, activeRoom?.stateVersion, activeRoom?.currentTrack, activeRoom?.playbackState]);
+  }, [isListener, activeRoom?.stateVersion, activeRoom?.currentTrack, activeRoom?.playbackState, resyncTick]);
 
   // 6b. Continuous drift correction for listeners (every 2 seconds, exact engine time)
   useEffect(() => {
@@ -515,7 +699,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       setIsSynced(drift <= 1.0);
 
       const now = Date.now();
-      if (drift > 0.7 && now - lastSeekTimestampRef.current > 5000) {
+      if (drift > 0.5 && now - lastSeekTimestampRef.current > 4000) {
         lastSeekTimestampRef.current = now;
         // Small lead compensates for the time the engine needs to resume after a seek
         p.remoteSeek(expected + 0.25);

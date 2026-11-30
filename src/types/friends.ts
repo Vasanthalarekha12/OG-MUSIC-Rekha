@@ -50,6 +50,9 @@ export interface RoomControlCommand {
   index?: number;
   itemId?: string; // queue item id for JUMP
   position?: number;
+  /** Sender's estimate of the server clock (ms) at the moment of the tap, so the host can
+   *  make up for the time the command spent travelling. */
+  serverAt?: number;
   createdAt: number;
 }
 
