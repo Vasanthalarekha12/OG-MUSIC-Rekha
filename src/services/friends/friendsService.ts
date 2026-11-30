@@ -82,6 +82,17 @@ export function toMillis(value: unknown): number | null {
 }
 
 /**
+ * Short, easy-to-share invite code (8 letters/digits, no look-alikes like 0/o or 1/l).
+ * 31^8 ≈ 850 billion combinations, so codes can't be guessed.
+ */
+function shortInviteCode(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+}
+
+/**
  * The photo to store in shared documents (rooms, friends, requests). An uploaded photo is kept
  * as a tiny thumbnail there, so room updates stay small and fast.
  */
@@ -146,7 +157,7 @@ export class FriendsService {
   // ==========================================
 
   async createInvitation(host: User, roomTitleArg?: string): Promise<RoomInvitation> {
-    const inviteToken = 'og-inv-' + Math.random().toString(36).substring(2, 9) + '-' + Date.now().toString(36);
+    const inviteToken = shortInviteCode();
     const roomId = 'room_' + host.id;
     const now = Date.now();
     const expiresAt = now + 7 * 24 * 60 * 60 * 1000; // 7 days

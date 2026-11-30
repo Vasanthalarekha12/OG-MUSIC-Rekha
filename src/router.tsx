@@ -55,6 +55,8 @@ export const router = createBrowserRouter([
   { path: '/playlist/:id', element: <AppShell><PlaylistDetails /></AppShell> },
   { path: '/friends', element: <AppShell><Friends /></AppShell> },
   { path: '/friends/invite/:token', element: <AppShell><Friends /></AppShell> },
+  // Short invite links: og-music-rekha.vercel.app/j/abcd2345
+  { path: '/j/:token', element: <AppShell><Friends /></AppShell> },
   { path: '/favorites', element: <AppShell><Favorites /></AppShell> },
   { path: '/history', element: <AppShell><History /></AppShell> },
   { path: '/most-played', element: <AppShell><MostPlayed /></AppShell> },

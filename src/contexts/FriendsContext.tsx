@@ -356,7 +356,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     });
 
     friendsService.getSentInvitations(user.id).then(invs => {
-      const active = invs.filter(i => i.status === 'active' && i.expiresAt > Date.now());
+      // Old long-format invites still open, but new shares always use a fresh short link
+      const active = invs.filter(i => i.status === 'active' && i.expiresAt > Date.now() && !i.id.startsWith('og-inv-'));
       setSentInvitations(active);
       if (active.length > 0) {
         setActiveInvitation(active[0]);
@@ -774,19 +775,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const buildShareUrl = (token: string): string => {
-    const hostName = user?.displayName || user?.email?.split('@')[0] || 'Host';
-    const roomTitle = activeRoom?.name || `${hostName}'s Room`;
-    const hostId = user?.id || '';
-    const roomId = activeRoom?.id || `room_${hostId}`;
-    const params = new URLSearchParams({
-      h: hostName,
-      r: roomTitle,
-      hid: hostId,
-      rid: roomId,
-    });
-    return `${window.location.origin}/friends/invite/${encodeURIComponent(token)}?${params.toString()}`;
-  };
+  // Short link: everything else (host, room) is looked up from the invite code itself
+  const buildShareUrl = (token: string): string =>
+    `${window.location.origin}/j/${encodeURIComponent(token)}`;
 
   const inviteLink = activeInvitation
     ? buildShareUrl(activeInvitation.id)
@@ -839,8 +830,20 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     const link = targetToken
       ? buildShareUrl(targetToken)
       : `${window.location.origin}/friends`;
-    const hostName = user?.displayName || 'Your friend';
-    const message = `Hey! Join ${hostName} on OG MUSIC and let's listen to music together in real-time. Open this invitation: ${link}`;
+    const hostName = user?.displayName || user?.email?.split('@')[0] || 'Your friend';
+    // WhatsApp formatting: *bold*, one idea per line, link on its own line so it stays tappable
+    const message = [
+      '🎧 *OG MUSIC · Listen Together* 🎶',
+      '',
+      'Hey! 👋',
+      `*${hostName}* is inviting you to listen to music together, live 🔴`,
+      '',
+      '✨ Same song, same moment, on every phone',
+      '💬 Chat and send reactions while you listen',
+      '',
+      '👉 *Tap to join:*',
+      link,
+    ].join('\n');
     const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
     window.open(url, '_blank');
   };
