@@ -82,33 +82,17 @@ export function toMillis(value: unknown): number | null {
 }
 
 // ------------------------------------------------------------------
-// Current name & photo of any user (what they set in Settings), cached for a few minutes.
-// Friend lists keep a copy from the day the friendship started; this keeps them up to date.
+// Current name & photo of a user (what they set in Settings), read from their profile document.
 // ------------------------------------------------------------------
 type PublicProfile = { displayName?: string; photoURL?: string };
-const profileCache = new Map<string, { at: number; p: Promise<PublicProfile | null> }>();
-function getPublicProfile(uid: string): Promise<PublicProfile | null> {
-  const hit = profileCache.get(uid);
-  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.p;
-  const p = (async (): Promise<PublicProfile | null> => {
-    if (!db) return null;
-    try {
-      const snap = await getDoc(doc(db, 'users', uid));
-      if (!snap.exists()) return null;
-      const d = snap.data() as Record<string, unknown>;
-      const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
-      const plainPhoto = str(d.photoURL);
-      return {
-        displayName: str(d.customDisplayName) || str(d.displayName),
-        photoURL: str(d.customPhotoThumb)
-          || (d.customPhotoRemoved ? undefined : (plainPhoto && !plainPhoto.startsWith('data:') ? plainPhoto : undefined)),
-      };
-    } catch {
-      return null;
-    }
-  })();
-  profileCache.set(uid, { at: Date.now(), p });
-  return p;
+function readPublicProfile(d: Record<string, unknown>): PublicProfile {
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const plainPhoto = str(d.photoURL);
+  return {
+    displayName: str(d.customDisplayName) || str(d.displayName),
+    photoURL: str(d.customPhotoThumb)
+      || (d.customPhotoRemoved ? undefined : (plainPhoto && !plainPhoto.startsWith('data:') ? plainPhoto : undefined)),
+  };
 }
 
 /**
@@ -730,6 +714,15 @@ export class FriendsService {
     writeLocal(LS_FRIENDSHIPS, all);
   }
 
+  /** After a profile change: show my new name and photo in the room I'm in, right away */
+  async updateMyRoomProfile(roomId: string, user: User): Promise<void> {
+    if (!db) return;
+    await updateDoc(doc(db, 'listeningRooms', roomId), {
+      [`participants.${user.id}.displayName`]: user.displayName || user.email.split('@')[0],
+      [`participants.${user.id}.photoURL`]: sharedPhoto(user) ?? null,
+    });
+  }
+
   /** After a profile change: show the new name and photo to every friend */
   async syncProfileToFriends(user: User): Promise<void> {
     if (!db) return;
@@ -774,9 +767,16 @@ export class FriendsService {
           collection(db, 'friendships'),
           where('users', 'array-contains', userId)
         );
-        let version = 0;
-        return onSnapshot(q, (snap) => {
-          const mine = ++version;
+        // Live profile of every friend: a name / photo change shows up the moment it is saved
+        const firestore = db;
+        const profiles = new Map<string, PublicProfile>();
+        const profileUnsubs = new Map<string, () => void>();
+        let base: User[] = [];
+        const emitFriends = () => callback(base.map(f => {
+          const prof = profiles.get(f.id);
+          return prof ? { ...f, displayName: prof.displayName || f.displayName, photoURL: prof.photoURL ?? f.photoURL } : f;
+        }));
+        const unsubFriendships = onSnapshot(q, (snap) => {
           const list = snap.docs.map(d => d.data() as Friendship);
           const friends: User[] = list
             .filter(f => f.status === 'accepted')
@@ -789,16 +789,26 @@ export class FriendsService {
                 photoURL: other.photoURL,
               };
             });
-          callback(friends);
-          // Then swap in each friend's current name & photo
-          Promise.all(friends.map(async f => {
-            const prof = await getPublicProfile(f.id);
-            if (!prof) return f;
-            return { ...f, displayName: prof.displayName || f.displayName, photoURL: prof.photoURL ?? f.photoURL };
-          })).then(fresh => {
-            if (mine === version) callback(fresh);
-          }).catch(() => {});
+          base = friends;
+          // Start listening to new friends' profiles, stop for removed ones
+          const ids = new Set(friends.map(f => f.id));
+          for (const id of ids) {
+            if (profileUnsubs.has(id)) continue;
+            profileUnsubs.set(id, onSnapshot(doc(firestore, 'users', id), (u) => {
+              if (u.exists()) profiles.set(id, readPublicProfile(u.data() as Record<string, unknown>));
+              emitFriends();
+            }, () => {}));
+          }
+          for (const [id, un] of profileUnsubs) {
+            if (!ids.has(id)) { un(); profileUnsubs.delete(id); profiles.delete(id); }
+          }
+          emitFriends();
         });
+        return () => {
+          unsubFriendships();
+          profileUnsubs.forEach(un => un());
+          profileUnsubs.clear();
+        };
       } catch {}
     }
 

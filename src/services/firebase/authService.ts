@@ -328,6 +328,12 @@ export const authService = {
     return mapFirebaseUser(fbUser).catch(() => fallback);
   },
 
+  /** The signed-in person as stored now (used to undo an optimistic change that failed to save) */
+  async getCurrentUser(): Promise<User | null> {
+    if (!auth) return getStoredDevCurrentUser();
+    return auth.currentUser ? mapFirebaseUser(auth.currentUser) : null;
+  },
+
   /** Change the signed-in person's name and/or photo */
   async updateUserProfile(update: ProfileUpdate): Promise<User> {
     const name = update.displayName?.trim();

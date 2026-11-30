@@ -380,7 +380,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const upNextSong = queue[queueIndex + 1]?.song;
   useEffect(() => {
     if (!upNextSong) return;
-    const t = window.setTimeout(() => prefetchLyrics(upNextSong), 3000);
+    const t = window.setTimeout(() => prefetchLyrics(upNextSong), 300);
     return () => window.clearTimeout(t);
   }, [upNextSong?.id]);
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Music2 } from 'lucide-react';
 import type { Lyrics, LyricsStatus } from '../../services/lyrics/lyricsService';
 import { activeLineIndex } from '../../services/lyrics/lyricsService';
@@ -7,16 +7,37 @@ interface LyricsViewProps {
   status: LyricsStatus;
   lyrics: Lyrics | null;
   currentTime: number;
+  /** While playing, the line is advanced by a smooth clock between player time updates */
+  isPlaying?: boolean;
   /** Tap a line to jump there (omitted when the user may not control playback). */
   onSeek?: (time: number) => void;
 }
 
 /** Big, easy-to-read lyrics that follow the song: the line being sung is bright, the rest are dim. */
-export const LyricsView = ({ status, lyrics, currentTime, onSeek }: LyricsViewProps) => {
+export const LyricsView = ({ status, lyrics, currentTime, isPlaying = false, onSeek }: LyricsViewProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const synced = lyrics?.synced || null;
-  const active = synced ? activeLineIndex(synced, currentTime) : -1;
+
+  // The player reports its time a few times a second. In between, keep counting from the last
+  // report so each line lights up exactly when it is sung (not up to a quarter second late).
+  const anchorRef = useRef({ t: currentTime, at: performance.now() });
+  useEffect(() => { anchorRef.current = { t: currentTime, at: performance.now() }; }, [currentTime]);
+  const [active, setActive] = useState(() => (synced ? activeLineIndex(synced, currentTime) : -1));
+  useEffect(() => {
+    if (!synced) { setActive(-1); return; }
+    let raf = 0;
+    const tick = () => {
+      const a = anchorRef.current;
+      // Never run more than 1s past the last report (e.g. while the song is buffering)
+      const t = isPlaying ? a.t + Math.min(1, (performance.now() - a.at) / 1000) : a.t;
+      const idx = activeLineIndex(synced, t);
+      setActive(prev => (prev === idx ? prev : idx));
+      if (isPlaying) raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [synced, isPlaying, currentTime]);
 
   // Keep the current line in the middle of the box
   useEffect(() => {

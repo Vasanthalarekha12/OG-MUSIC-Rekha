@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../types';
 import { recommendationService } from '../services/recommendationService';
@@ -30,6 +30,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const isConfigured = authService.isConfigured();
+  const userRef = useRef<User | null>(null);
+  useEffect(() => { userRef.current = user; }, [user]);
 
   useEffect(() => {
     let isMounted = true;
@@ -152,10 +154,29 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const updateProfile = useCallback(async (update: ProfileUpdate): Promise<User> => {
-    const updated = await authService.updateUserProfile(update);
-    setUser(updated);
-    friendsService.syncProfileToFriends(updated).catch(() => {});
-    return updated;
+    // Everyone sees the change at once: the listening room is updated in parallel with saving
+    // the profile (not after it), and this screen updates immediately.
+    const prev = userRef.current;
+    if (prev) {
+      const next: User = { ...prev };
+      const name = update.displayName?.trim();
+      if (name) next.displayName = name;
+      if (update.photo === null) { delete next.photoURL; delete next.photoThumbURL; }
+      else if (update.photo) { next.photoURL = update.photo.full; next.photoThumbURL = update.photo.thumb; }
+      setUser(next);
+      const roomId = localStorage.getItem('og_music_active_room_id');
+      if (roomId) friendsService.updateMyRoomProfile(roomId, next).catch(() => {});
+    }
+    try {
+      const updated = await authService.updateUserProfile(update);
+      setUser(updated);
+      friendsService.syncProfileToFriends(updated).catch(() => {});
+      return updated;
+    } catch (err) {
+      // Saving failed: go back to what is really stored
+      authService.getCurrentUser().then(u => { if (u) setUser(u); }).catch(() => {});
+      throw err;
+    }
   }, []);
 
   const value = useMemo<AuthContextType>(() => ({

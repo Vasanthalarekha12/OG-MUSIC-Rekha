@@ -279,6 +279,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 status={lyricsStatus}
                 lyrics={lyrics}
                 currentTime={currentTime}
+                isPlaying={isPlaying}
                 onSeek={isControlLocked ? undefined : (t) => seek(t)}
               />
             </div>
