@@ -337,9 +337,11 @@ export class FriendsService {
     // 1. Primary: Save to Firestore
     if (db) {
       try {
+        // Always a fresh "pending" request: any earlier answer for this room is replaced
         await setDoc(doc(db, 'roomJoinRequests', requestId), request);
       } catch (err) {
-        console.warn('Firestore request write fallback:', err);
+        console.warn('Join request could not be sent:', err);
+        throw new Error('Could not send your request. Check your internet and try again.');
       }
     }
 
@@ -465,11 +467,13 @@ export class FriendsService {
       callback(list);
     };
 
-    // Pre-populate from local store
-    const local = readLocal<RoomJoinRequest>(LS_REQUESTS);
-    for (const r of Object.values(local)) {
-      if (r.hostId === hostId) {
-        activeRequestsMap.set(r.id, r);
+    // Pre-populate from local store (offline mode only: in cloud mode it can be out of date)
+    if (!db) {
+      const local = readLocal<RoomJoinRequest>(LS_REQUESTS);
+      for (const r of Object.values(local)) {
+        if (r.hostId === hostId) {
+          activeRequestsMap.set(r.id, r);
+        }
       }
     }
     emit();
@@ -482,12 +486,14 @@ export class FriendsService {
           where('hostId', '==', hostId)
         );
         unsubFirestore = onSnapshot(q, (snapshot) => {
+          // Exactly what is in the cloud now (removed requests are dropped too)
+          activeRequestsMap.clear();
           for (const docSnap of snapshot.docs) {
             const data = docSnap.data() as RoomJoinRequest;
             activeRequestsMap.set(data.id, data);
           }
           emit();
-        }, () => {});
+        }, (err) => console.warn('Join request listener error:', err));
       } catch {}
     }
 
@@ -503,6 +509,7 @@ export class FriendsService {
     });
 
     const handler = (e: MessageEvent) => {
+      if (db) return; // cloud mode: the Firestore listener above is authoritative
       if (e.data?.key === LS_REQUESTS || e.data?.type === 'SYNC_UPDATE') {
         const updated = readLocal<RoomJoinRequest>(LS_REQUESTS);
         for (const r of Object.values(updated)) {
@@ -907,12 +914,15 @@ export class FriendsService {
 
   async createOrGetRoom(
     host: User,
-    roomName: string = `${host.displayName || host.email.split('@')[0]}'s Room`
+    roomName: string = `${host.displayName || host.email.split('@')[0]}'s Room`,
+    opts: { fresh?: boolean } = {}
   ): Promise<ListeningRoom> {
     const roomId = 'room_' + host.id;
     const existing = await this.getRoom(roomId);
 
-    if (existing && existing.status === 'active') {
+    // `fresh` = the host pressed Start: always a new session with only the host inside.
+    // (A room left open from an earlier day must not let its old members straight back in.)
+    if (existing && existing.status === 'active' && !opts.fresh) {
       return existing;
     }
 
@@ -953,7 +963,22 @@ export class FriendsService {
     };
 
     await this.saveRoom(newRoom);
+    // A new session reuses the room id: clear every answer / request left from earlier sessions,
+    // so nobody gets in on an old "accepted" and the host decides on each request again
+    await this.clearJoinRequests(roomId, host.id);
     return newRoom;
+  }
+
+  private async clearJoinRequests(roomId: string, hostId: string): Promise<void> {
+    if (!db) return;
+    try {
+      const reqs = await getDocs(query(collection(db, 'roomJoinRequests'), where('hostId', '==', hostId)));
+      await Promise.all(reqs.docs
+        .filter(d => (d.data() as RoomJoinRequest).roomId === roomId)
+        .map(d => deleteDoc(d.ref).catch(() => {})));
+    } catch (err) {
+      console.warn('Old join requests could not be cleared:', err);
+    }
   }
 
   async updatePlaybackState(
@@ -1244,10 +1269,7 @@ export class FriendsService {
         updatedAt: Date.now(),
       });
       // Clean up the join requests for this room so the next session starts fresh
-      try {
-        const reqs = await getDocs(query(collection(db, 'roomJoinRequests'), where('hostId', '==', hostId)));
-        await Promise.all(reqs.docs.filter(d => (d.data() as RoomJoinRequest).roomId === roomId).map(d => deleteDoc(d.ref)));
-      } catch {}
+      await this.clearJoinRequests(roomId, hostId);
       return;
     }
 

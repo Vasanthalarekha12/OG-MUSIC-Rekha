@@ -73,7 +73,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   const [activeRoom, setActiveRoom] = useState<ListeningRoom | null>(null);
   const [friends, setFriends] = useState<User[]>([]);
-  const [pendingRequests, setPendingRequests] = useState<RoomJoinRequest[]>([]);
+  const [allPendingRequests, setPendingRequests] = useState<RoomJoinRequest[]>([]);
   const [sentInvitations, setSentInvitations] = useState<RoomInvitation[]>([]);
   const [activeInvitation, setActiveInvitation] = useState<RoomInvitation | null>(null);
   const [joinRequestStatus, setJoinRequestStatus] = useState<'idle' | 'pending' | 'accepted' | 'rejected'>('idle');
@@ -93,6 +93,15 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const hasAskedForControl = Boolean(isListener && myParticipant?.wantsControl && !myParticipant?.canControl);
   const controlRequests = isHost && activeRoom
     ? Object.values(activeRoom.participants || {}).filter(p => p.id !== activeRoom.hostId && p.wantsControl && !p.canControl)
+    : [];
+
+  // Join requests the host must answer: still waiting, for the room running now, from people
+  // not already inside (requests from earlier sessions are deleted when a new room starts)
+  const pendingRequests = isHost && activeRoom
+    ? allPendingRequests.filter(r =>
+        r.status === 'pending' &&
+        r.roomId === activeRoom.id &&
+        !activeRoom.participants?.[r.userId])
     : [];
 
   const isApplyingRemoteSyncRef = useRef(false);
@@ -714,7 +723,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   const createRoom = async (roomName?: string): Promise<ListeningRoom> => {
     if (!user) throw new Error('You must be signed in to create a listening room.');
-    const room = await friendsService.createOrGetRoom(user, roomName);
+    // Start = a brand-new session: only the host inside, every guest must ask and be accepted
+    const room = await friendsService.createOrGetRoom(user, roomName, { fresh: true });
     setActiveRoom(room);
     localStorage.setItem(ACTIVE_ROOM_KEY, room.id);
 
@@ -907,25 +917,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     await friendsService.setParticipantControl(activeRoom.id, user.id, participantId, allowed);
   };
 
-  // Fewer taps: people already on the host's friends list are let in automatically;
-  // only strangers need the host's ✓ / ✗.
-  const autoAdmittedRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!isHost || !activeRoom || !user || friends.length === 0) return;
-    const friendIds = new Set(friends.map(f => f.id));
-    for (const req of pendingRequests) {
-      if (req.status !== 'pending' || req.roomId !== activeRoom.id) continue;
-      if (!friendIds.has(req.userId) || autoAdmittedRef.current.has(req.id)) continue;
-      autoAdmittedRef.current.add(req.id);
-      friendsService.respondToRequest(req, user, true)
-        .then(updatedRoom => {
-          if (updatedRoom) setActiveRoom(updatedRoom);
-          setPendingRequests(prev => prev.filter(r => r.id !== req.id));
-          showToast(`${req.userDisplayName || 'Your friend'} joined`, 'success');
-        })
-        .catch(() => { autoAdmittedRef.current.delete(req.id); });
-    }
-  }, [isHost, activeRoom?.id, user, friends, pendingRequests]);
+  // Nobody joins without the host's answer: every join request (friend or not) is shown to
+  // the host with Accept / Reject.
 
   const sendRoomMessage = async (text: string): Promise<void> => {
     if (!activeRoom || !user) return;

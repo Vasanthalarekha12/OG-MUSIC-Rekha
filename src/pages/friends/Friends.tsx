@@ -247,8 +247,17 @@ export const Friends = () => {
         }
       }
 
-      // Check existing join request
-      const existingReq = await friendsService.getMyRequest(inv.roomId, user.id);
+      // Check existing join request. Only an answer for the room session running now counts:
+      // an old "accepted" / "rejected" (the room id is reused) is thrown away, so the guest
+      // always asks again and the host always decides.
+      let existingReq = await friendsService.getMyRequest(inv.roomId, user.id);
+      const roomLive = Boolean(room && room.status === 'active');
+      const isMember = Boolean(room?.participants?.[user.id]);
+      if (existingReq && (!roomLive || (existingReq.status === 'accepted' && !isMember))) {
+        await friendsService.forgetMyRequest(inv.roomId, user.id).catch(() => {});
+        existingReq = null;
+      }
+      if (!isMounted) return;
       if (existingReq) {
         if (existingReq.status === 'accepted') {
           setWorkflowState('APPROVED');
