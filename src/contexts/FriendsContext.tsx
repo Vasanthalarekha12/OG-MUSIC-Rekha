@@ -120,6 +120,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   // Song this device started playing itself; once it sounds, its exact position is sent so the
   // host lines up with it (alignSent = done)
   const myTrackStartRef = useRef<{ id: string; at: number; alignSent: boolean } | null>(null);
+  // Direct pause/play/seek is refused by older room rules: then use the host relay for this session
+  const directBlockedRef = useRef(false);
   const lastAppliedTrackKeyRef = useRef<string | null>(null);
   const lastAppliedVersionRef = useRef<number>(-1);
   // Bumped to make the listener re-apply the room state (e.g. after a command could not be sent)
@@ -269,9 +271,28 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
             send({ song });
           }
         });
-      } else if (req.action === 'PAUSE' || req.action === 'RESUME') {
-        // Send exactly where this device is, so the host pauses / resumes on the same spot
-        p.getExactTime().then(pos => send({ position: pos })).catch(() => send());
+      } else if (req.action === 'PAUSE' || req.action === 'RESUME' || req.action === 'SEEK') {
+        // Pause / play / seek go STRAIGHT to the room (one hop to every phone, the host's included),
+        // with this phone's exact position. Falls back to asking the host's phone if not allowed.
+        const action = req.action;
+        // Already playing for everyone (this phone was just behind, e.g. sound was blocked):
+        // pressing play joins the room where it is instead of moving everybody
+        const roomNow = activeRoomRef.current;
+        if (action === 'RESUME' && roomNow?.playbackState === 'playing' && roomNow.currentTrack?.id === p.currentTrack?.id) {
+          p.remoteResume(expectedHostPosition(roomNow) + 0.3);
+          return;
+        }
+        const posP: Promise<number> = action === 'SEEK' ? Promise.resolve(req.position) : p.getExactTime();
+        posP.then(pos => {
+          if (directBlockedRef.current) { send({ position: pos }); return; }
+          const state: 'playing' | 'paused' = action === 'PAUSE' ? 'paused' : action === 'RESUME' ? 'playing' : (p.isPlaying ? 'playing' : 'paused');
+          const tag = action === 'RESUME' ? 'PLAY' : action;
+          friendsService.memberSetPlayback(roomIdForControl, state, pos, `${tag}_m_${user.id}_${tappedAt}`)
+            .catch((err) => {
+              if (String(err?.code || err?.message || '').includes('permission')) directBlockedRef.current = true;
+              send({ position: pos });
+            });
+        }).catch(() => send());
       } else {
         send();
       }
@@ -559,6 +580,30 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     }, 20000);
     return () => window.clearInterval(interval);
   }, [isHost, activeRoom?.id, user, player.isPlaying]);
+
+  // 5d-2. Host follows pause / play / seek that a member wrote straight to the room
+  const hostAppliedVersionRef = useRef(-1);
+  useEffect(() => {
+    if (!isHost || !activeRoom || !user) return;
+    const room = activeRoom;
+    const v = room.stateVersion || 0;
+    if (v === hostAppliedVersionRef.current) return;
+    hostAppliedVersionRef.current = v;
+    const cmdId = room.lastCommandId || '';
+    if (!cmdId.includes('_m_')) return; // the host's own update
+    const p = playerRef.current;
+    if (!room.currentTrack || p.currentTrack?.id !== room.currentTrack.id) return;
+    isApplyingRemoteSyncRef.current = true;
+    if (room.playbackState === 'paused') {
+      const pos = room.basePosition || 0;
+      if (Math.abs(p.currentTime - pos) > 0.3) p.remotePause(pos); else p.remotePause();
+    } else {
+      const expected = expectedHostPosition(room);
+      if (!p.isPlaying) p.remoteResume(expected + 0.3); // small lead for the player's start-up time
+      else if (Math.abs(p.currentTime - expected) > (cmdId.startsWith('SEEK') ? 0.3 : 0.6)) p.remoteSeek(expected);
+    }
+    window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
+  }, [isHost, activeRoom?.stateVersion]);
 
   // 5e. Shared control (host side): carry out commands sent by members the host allowed to control.
   // The host's player does the work, so the normal broadcast keeps everyone in sync.

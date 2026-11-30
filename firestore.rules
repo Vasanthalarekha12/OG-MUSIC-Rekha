@@ -88,6 +88,17 @@ service cloud.firestore {
             request.resource.data.participants[request.auth.uid].get('canControl', false) ==
               resource.data.participants[request.auth.uid].get('canControl', false)
           )
+        ) ||
+        (
+          // A member the host allowed to control the music may pause / play / seek directly
+          // (one hop to everyone instead of going through the host's phone). Only these fields.
+          request.auth.uid in resource.data.participants &&
+          resource.data.participants[request.auth.uid].get('canControl', false) == true &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'playbackState', 'basePosition', 'baseTimestamp', 'baseServerTime',
+            'stateVersion', 'lastCommandId', 'updatedAt'
+          ]) &&
+          request.resource.data.playbackState in ['playing', 'paused']
         )
       );
 

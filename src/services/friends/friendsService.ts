@@ -1246,6 +1246,29 @@ export class FriendsService {
     });
   }
 
+  /**
+   * A member with control pauses / plays / seeks: written straight to the room so every phone
+   * (the host's too) follows in one hop. Throws if the room's rules don't allow it yet.
+   */
+  async memberSetPlayback(
+    roomId: string,
+    playbackState: 'playing' | 'paused',
+    position: number,
+    commandId: string,
+  ): Promise<void> {
+    if (!db) throw new Error('offline');
+    const now = Date.now();
+    await updateDoc(doc(db, 'listeningRooms', roomId), {
+      playbackState,
+      basePosition: Math.max(0, position),
+      baseTimestamp: now,
+      baseServerTime: serverTimestamp(),
+      stateVersion: increment(1),
+      lastCommandId: commandId,
+      updatedAt: now,
+    });
+  }
+
   async sendHeartbeat(
     roomId: string,
     user: User,
