@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { recommendationService } from '../../services/recommendationService';
 import { ProfileEditor } from '../../components/settings/ProfileEditor';
+import { InstallApp } from '../../components/ui/InstallApp';
 
 export const Settings: React.FC = () => {
   const { theme, setTheme } = useTheme();
@@ -198,6 +199,7 @@ export const Settings: React.FC = () => {
 
       {/* Settings Sections */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '800px' }}>
+        <InstallApp variant="row" />
         {user && (
           <div id="profile">
             <h2 style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '14px' }}>

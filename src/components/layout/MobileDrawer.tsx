@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { Home, Search, ListMusic, Heart, Settings, X, LogIn, Users } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
+import { InstallApp } from '../ui/InstallApp';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface MobileDrawerProps {
@@ -128,6 +129,9 @@ export const MobileDrawer = ({ isOpen, onClose }: MobileDrawerProps) => {
 
         {/* Mobile Auth / Account link */}
         <div style={{ marginTop: 'auto', paddingTop: '16px', borderTop: '1px solid var(--border)' }}>
+          <div style={{ marginBottom: '12px' }}>
+            <InstallApp variant="row" onDone={onClose} />
+          </div>
           <Link
             to={user ? '/settings' : '/login'}
             onClick={onClose}

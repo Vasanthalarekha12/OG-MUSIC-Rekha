@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { usePlayer } from '../../contexts/PlayerContext';
+import { InstallApp } from '../../components/ui/InstallApp';
 import { SectionHeader } from '../../components/ui/SectionHeader';
 import { HorizontalScroller } from '../../components/music/HorizontalScroller';
 import { TrackRow } from '../../components/music/TrackRow';
@@ -88,6 +89,9 @@ export const Home = () => {
           }
         }}
       />
+
+      {/* Install as an app (hidden once installed, or after "Not now") */}
+      <InstallApp variant="banner" />
 
       {/* Recently Played */}
       {recentlyPlayed.length > 0 && (
