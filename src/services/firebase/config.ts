@@ -10,6 +10,11 @@ import {
 } from 'firebase/auth';
 import { installResumeReconnect } from './resume';
 import { getFirestore, initializeFirestore, connectFirestoreEmulator, Firestore } from 'firebase/firestore';
+import { getDatabase, connectDatabaseEmulator, type Database } from 'firebase/database';
+
+// Realtime Database (Singapore): the low-latency live channel for listening-room playback
+const DATABASE_URL = import.meta.env.VITE_FIREBASE_DATABASE_URL
+  || 'https://og-music-3b3db-default-rtdb.asia-southeast1.firebasedatabase.app';
 
 // Local testing: `npm run emulators` + `npm run dev:emulators` runs the whole app against
 // the Firebase Emulator Suite (fake users, throwaway database) — never touches production.
@@ -37,6 +42,7 @@ const firebaseConfig = USE_EMULATORS ? {
 let app: FirebaseApp | undefined;
 let auth: Auth | undefined;
 let db: Firestore | undefined;
+let rtdb: Database | undefined;
 
 try {
   if (firebaseConfig.apiKey) {
@@ -63,6 +69,12 @@ try {
       db = getFirestore(app);
     }
 
+    try {
+      rtdb = getDatabase(app, USE_EMULATORS ? 'https://demo-og-music-default-rtdb.firebaseio.com' : DATABASE_URL);
+    } catch (err) {
+      console.warn('Realtime Database unavailable:', err);
+    }
+
     // Reconnect at once when the app comes back from the background (see resume.ts)
     if (db) installResumeReconnect(db);
 
@@ -70,6 +82,7 @@ try {
       try {
         connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
         connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        if (rtdb) connectDatabaseEmulator(rtdb, '127.0.0.1', 9000);
         console.info('[Firebase] Using local emulators (auth:9099, firestore:8080)');
       } catch {
         // Already connected (HMR)
@@ -82,4 +95,4 @@ try {
   console.error('Firebase initialization error:', error);
 }
 
-export { app, auth, db, firebaseConfig };
+export { app, auth, db, rtdb, firebaseConfig };

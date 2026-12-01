@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "deploy:rules": "firebase deploy --only firestore:rules",
     "firebase:login": "firebase login",
-    "emulators": "firebase emulators:start --only auth,firestore --project demo-og-music",
+    "emulators": "firebase emulators:start --only auth,firestore,database --project demo-og-music",
     "dev:emulators": "vite --port 5174 --mode emulators"
   },
   "dependencies": {

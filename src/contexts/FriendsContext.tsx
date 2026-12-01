@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { usePlayer } from './PlayerContext';
@@ -6,6 +6,8 @@ import type { RemoteControlRequest } from './PlayerContext';
 import { showToast } from '../components/ui/Toast';
 import { friendsService, getServerClockOffset, toMillis } from '../services/friends/friendsService';
 import { fullTrackResolver } from '../services/audio/fullTrackResolver';
+import { subscribeLive, writeLive, setLiveMembers, clearLive, getLiveServerOffset } from '../services/friends/liveSync';
+import type { LiveState } from '../services/friends/liveSync';
 import type { User, Song, QueueItem } from '../types';
 import type {
   ListeningRoom,
@@ -123,13 +125,13 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   // Direct pause/play/seek is refused by older room rules: then use the host relay for this session
   const directBlockedRef = useRef(false);
   const lastAppliedTrackKeyRef = useRef<string | null>(null);
-  const lastAppliedVersionRef = useRef<number>(-1);
+  const lastAppliedVersionRef = useRef<string>('');
   // Bumped to make the listener re-apply the room state (e.g. after a command could not be sent)
   const [resyncTick, setResyncTick] = useState(0);
   const resyncFromRoom = () => {
     optimisticRef.current = null;
     pendingTrackRef.current = null;
-    lastAppliedVersionRef.current = -1;
+    lastAppliedVersionRef.current = '';
     setResyncTick(t => t + 1);
   };
   // playerRef always holds the latest player state, so broadcasts never send a stale queue/position.
@@ -287,11 +289,19 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
           if (directBlockedRef.current) { send({ position: pos }); return; }
           const state: 'playing' | 'paused' = action === 'PAUSE' ? 'paused' : action === 'RESUME' ? 'playing' : (p.isPlaying ? 'playing' : 'paused');
           const tag = action === 'RESUME' ? 'PLAY' : action;
-          friendsService.memberSetPlayback(roomIdForControl, state, pos, `${tag}_m_${user.id}_${tappedAt}`)
-            .catch((err) => {
-              if (String(err?.code || err?.message || '').includes('permission')) directBlockedRef.current = true;
-              send({ position: pos });
-            });
+          const cmdId = `${tag}_m_${user.id}_${tappedAt}`;
+          const k = p.currentTrack ? `${p.currentTrack.id}|${p.currentTrack.youtubeId || ''}` : '';
+          // Fast path: the live channel reaches every phone at once. Firestore keeps the same
+          // state for anyone joining later. Only if both are refused, ask the host's phone.
+          Promise.allSettled([
+            writeLive(roomIdForControl, { s: state, p: pos, c: cmdId, k, by: user.id }),
+            friendsService.memberSetPlayback(roomIdForControl, state, pos, cmdId),
+          ]).then(([liveRes, fsRes]) => {
+            if (fsRes.status === 'rejected' && String(fsRes.reason?.code || fsRes.reason?.message || '').includes('permission')) {
+              directBlockedRef.current = liveRes.status === 'rejected';
+            }
+            if (liveRes.status === 'rejected' && fsRes.status === 'rejected') send({ position: pos });
+          });
         }).catch(() => send());
       } else {
         send();
@@ -378,6 +388,83 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
     return () => unsub();
   }, [activeRoom?.id, user]);
+
+  // 2a. LIVE CHANNEL (Realtime Database, Singapore): play / pause / seek / position in a fraction
+  // of a second. Firestore still carries the song, queue and members.
+  const [live, setLive] = useState<LiveState | null>(null);
+  const liveRoomId = activeRoom && user && activeRoom.participants?.[user.id] ? activeRoom.id : null;
+
+  // Pause / play / seek from the live channel are applied to the player the moment the message
+  // arrives (before React re-renders), so the sound changes within a few hundredths of a second.
+  // The render-time sync below sees the same state and skips it (liveAppliedNRef).
+  const liveAppliedNRef = useRef<number>(-1);
+  const onLiveRef = useRef<(s: LiveState | null) => void>(() => {});
+  onLiveRef.current = (s) => {
+    if (!s || !user) return;
+    const room = activeRoomRef.current;
+    if (!room) return;
+    const p = playerRef.current;
+    const key = p.currentTrack ? `${p.currentTrack.id}|${p.currentTrack.youtubeId || ''}` : '';
+    if (!key || s.k !== key || s.by === user.id) return; // other song, or my own action
+    const iAmHost = room.hostId === user.id;
+    if (iAmHost && !s.c.includes('_m_')) return; // the host's own broadcasts
+    if (!/^(PAUSE|PLAY|SEEK)/.test(s.c)) return; // anchors / song changes go through the normal sync
+    liveAppliedNRef.current = s.n;
+    isApplyingRemoteSyncRef.current = true;
+    lastSeekTimestampRef.current = Date.now();
+    if (s.s === 'paused') {
+      if (Math.abs(p.currentTime - s.p) > 0.3) p.remotePause(s.p); else p.remotePause();
+    } else {
+      const expected = expectedHostPosition({ ...room, playbackState: 'playing', basePosition: s.p, baseServerTime: s.t, _live: true });
+      // Already on (almost) the right spot: just press play. A seek makes YouTube re-buffer first.
+      if (!p.isPlaying) p.remoteResume(Math.abs(p.currentTime - expected) < 0.6 ? undefined : expected + 0.3);
+      else if (s.c.startsWith('SEEK') ? Math.abs(p.currentTime - expected) > 0.3 : Math.abs(p.currentTime - expected) > 0.6) p.remoteSeek(expected);
+    }
+    window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
+  };
+
+  useEffect(() => {
+    setLive(null);
+    if (!liveRoomId) return;
+    return subscribeLive(liveRoomId, (s) => {
+      onLiveRef.current(s);
+      setLive(s);
+    });
+  }, [liveRoomId]);
+
+  // Host: keep the live channel's member list identical to the room (who may listen / control)
+  const liveMembersKey = activeRoom && user && activeRoom.hostId === user.id
+    ? Object.values(activeRoom.participants || {}).map(p => `${p.id}:${p.id === activeRoom.hostId || p.canControl ? 1 : 0}`).sort().join(',')
+    : '';
+  useEffect(() => {
+    if (!liveMembersKey || !activeRoom) return;
+    const members: Record<string, { c: boolean }> = {};
+    for (const part of liveMembersKey.split(',')) {
+      const [uid, c] = part.split(':');
+      if (uid) members[uid] = { c: c === '1' };
+    }
+    setLiveMembers(activeRoom.id, members).catch((err) => console.warn('Live members update failed:', err));
+  }, [liveMembersKey, activeRoom?.id]);
+
+  // The room as everyone should play it: Firestore for the song, the live channel for timing
+  // (whichever is newer for the same song)
+  const syncRoom = useMemo<(ListeningRoom & { _live?: boolean }) | null>(() => {
+    if (!activeRoom) return null;
+    const fsTime = toMillis(activeRoom.baseServerTime) ?? 0;
+    const key = activeRoom.currentTrack ? `${activeRoom.currentTrack.id}|${activeRoom.currentTrack.youtubeId || ''}` : '';
+    if (live && key && live.k === key && typeof live.t === 'number' && live.t >= fsTime - 2000) {
+      return {
+        ...activeRoom,
+        playbackState: live.s,
+        basePosition: live.p,
+        baseServerTime: live.t,
+        lastCommandId: live.c,
+        _live: true,
+      };
+    }
+    return activeRoom;
+  }, [activeRoom, live]);
+  const syncVersion = `${activeRoom?.stateVersion ?? 0}:${syncRoom?._live ? live?.n ?? 0 : 'fs'}`;
 
   // 2b. Room chat & reactions (only while the user is a member of the room)
   const isRoomMember = Boolean(activeRoom && user && activeRoom.participants?.[user.id]);
@@ -472,6 +559,14 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     const position = overrides.position !== undefined ? overrides.position : await p.getExactTime();
     const playbackState = overrides.playbackState ?? (p.isPlaying ? 'playing' : 'paused');
     lastTrackIdRef.current = track?.id || null;
+    const commandId = `${reason}_${Date.now()}`;
+    writeLive(activeRoom.id, {
+      s: playbackState,
+      p: position,
+      c: commandId,
+      k: track ? `${track.id}|${track.youtubeId || ''}` : '',
+      by: user.id,
+    }).catch(() => { /* Firestore below still carries it */ });
     try {
       await friendsService.updatePlaybackState(activeRoom.id, user.id, {
         currentTrack: track,
@@ -481,7 +576,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         queueIndex: p.queueIndex,
         shuffleEnabled: p.isShuffle,
         repeatMode: p.repeatMode,
-        lastCommandId: `${reason}_${Date.now()}`,
+        lastCommandId: commandId,
       });
     } catch (err) {
       console.warn('Playback broadcast error:', err);
@@ -582,13 +677,14 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   }, [isHost, activeRoom?.id, user, player.isPlaying]);
 
   // 5d-2. Host follows pause / play / seek that a member wrote straight to the room
-  const hostAppliedVersionRef = useRef(-1);
+  const hostAppliedVersionRef = useRef('');
   useEffect(() => {
-    if (!isHost || !activeRoom || !user) return;
-    const room = activeRoom;
-    const v = room.stateVersion || 0;
+    if (!isHost || !syncRoom || !user) return;
+    const room = syncRoom;
+    const v = syncVersion;
     if (v === hostAppliedVersionRef.current) return;
     hostAppliedVersionRef.current = v;
+    if (room._live && live && live.n === liveAppliedNRef.current) return; // applied on arrival
     const cmdId = room.lastCommandId || '';
     if (!cmdId.includes('_m_')) return; // the host's own update
     const p = playerRef.current;
@@ -599,11 +695,12 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       if (Math.abs(p.currentTime - pos) > 0.3) p.remotePause(pos); else p.remotePause();
     } else {
       const expected = expectedHostPosition(room);
-      if (!p.isPlaying) p.remoteResume(expected + 0.3); // small lead for the player's start-up time
+      // Already on (almost) the right spot: just press play. A seek makes YouTube re-buffer first.
+      if (!p.isPlaying) p.remoteResume(Math.abs(p.currentTime - expected) < 0.6 ? undefined : expected + 0.3);
       else if (Math.abs(p.currentTime - expected) > (cmdId.startsWith('SEEK') ? 0.3 : 0.6)) p.remoteSeek(expected);
     }
     window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
-  }, [isHost, activeRoom?.stateVersion]);
+  }, [isHost, syncVersion]);
 
   // 5e. Shared control (host side): carry out commands sent by members the host allowed to control.
   // The host's player does the work, so the normal broadcast keeps everyone in sync.
@@ -698,18 +795,19 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   }, [hostRoomId]);
 
   // 6. LISTENER RECONCILIATION: follow the host's authoritative state
-  const activeRoomRef = useRef(activeRoom);
+  const activeRoomRef = useRef<(ListeningRoom & { _live?: boolean }) | null>(syncRoom);
   useEffect(() => {
-    activeRoomRef.current = activeRoom;
-  }, [activeRoom]);
+    activeRoomRef.current = syncRoom;
+  }, [syncRoom]);
 
   const trackKey = (t: Song | null | undefined) => (t ? `${t.id}|${t.youtubeId || ''}` : '');
 
   /** Where the host is RIGHT NOW, in seconds, corrected for device clock skew */
-  const expectedHostPosition = (room: ListeningRoom): number => {
+  const expectedHostPosition = (room: ListeningRoom & { _live?: boolean }): number => {
     const basePos = room.basePosition || 0;
     if (room.playbackState !== 'playing') return basePos;
-    const offset = getServerClockOffset();
+    // Live-channel times use the live channel's own (very precise) clock offset
+    const offset = room._live ? (getLiveServerOffset() ?? getServerClockOffset()) : getServerClockOffset();
     const serverMs = toMillis(room.baseServerTime);
     const elapsedMs = serverMs !== null && offset !== null
       ? Date.now() + offset - serverMs
@@ -720,13 +818,17 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (!isListener) {
       lastAppliedTrackKeyRef.current = null;
-      lastAppliedVersionRef.current = -1;
+      lastAppliedVersionRef.current = '';
       return;
     }
-    const room = activeRoom;
+    const room = syncRoom;
     if (!room || !room.currentTrack) return;
-    const version = room.stateVersion || 0;
+    const version = syncVersion;
     if (version === lastAppliedVersionRef.current) return;
+    if (room._live && live && live.n === liveAppliedNRef.current && playerRef.current.currentTrack?.id === room.currentTrack.id) {
+      lastAppliedVersionRef.current = version; // already applied when the live message arrived
+      return;
+    }
 
     const p = playerRef.current;
     const remoteTrack = room.currentTrack;
@@ -791,7 +893,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         // (If we pressed play ourselves a moment ago, the engine is still starting: leave it)
         if (!justPressedPlay) {
           // Lead compensates for the engine's start-up latency after resume
-          p.remoteResume(expected + 0.35);
+          p.remoteResume(Math.abs(p.currentTime - expected) < 0.6 ? undefined : expected + 0.35);
           lastSeekTimestampRef.current = Date.now();
         }
       } else if (isSeekCmd && Math.abs(p.currentTime - expected) > 0.6) {
@@ -800,7 +902,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       }
     }
     window.setTimeout(() => { isApplyingRemoteSyncRef.current = false; }, 400);
-  }, [isListener, activeRoom?.stateVersion, activeRoom?.currentTrack, activeRoom?.playbackState, resyncTick]);
+  }, [isListener, syncVersion, syncRoom?.currentTrack, syncRoom?.playbackState, resyncTick]);
 
   // 6b. Continuous drift correction for listeners (every 2 seconds, exact engine time)
   useEffect(() => {
@@ -858,6 +960,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   const endActiveRoom = async (): Promise<void> => {
     if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
+    clearLive(activeRoom.id).catch(() => {});
     await friendsService.endRoom(activeRoom.id, user.id);
     setActiveRoom(null);
     localStorage.removeItem(ACTIVE_ROOM_KEY);

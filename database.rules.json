@@ -1,0 +1,19 @@
+{
+  "rules": {
+    "live": {
+      "$roomId": {
+        ".read": "auth != null && root.child('live').child($roomId).child('members').child(auth.uid).exists()",
+        "members": {
+          ".write": "auth != null && $roomId === 'room_' + auth.uid",
+          "$uid": {
+            ".validate": "newData.hasChildren(['c']) && newData.child('c').isBoolean()"
+          }
+        },
+        "state": {
+          ".write": "auth != null && ($roomId === 'room_' + auth.uid || root.child('live').child($roomId).child('members').child(auth.uid).child('c').val() === true)",
+          ".validate": "newData.hasChildren(['s', 'p', 't', 'c', 'k', 'by', 'n']) && (newData.child('s').val() === 'playing' || newData.child('s').val() === 'paused') && newData.child('p').isNumber() && newData.child('p').val() >= 0 && newData.child('t').isNumber() && newData.child('t').val() <= now && newData.child('c').isString() && newData.child('c').val().length < 200 && newData.child('k').isString() && newData.child('k').val().length < 300 && newData.child('by').val() === auth.uid && newData.child('n').isNumber()"
+        }
+      }
+    }
+  }
+}
