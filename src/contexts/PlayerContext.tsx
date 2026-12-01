@@ -505,7 +505,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
-  const loadAndPlayTrack = useCallback(async (song: Song, startAt: number = 0, autoPlay: boolean = true) => {
+  const loadAndPlayTrack = useCallback(async (song: Song, startAt: number = 0, autoPlay: boolean = true, trustVideoId: boolean = false) => {
     const requestId = ++loadRequestIdRef.current;
     pendingAutoPlayRef.current = autoPlay;
     // Lyrics are looked up at the same time as the song, so both are ready together
@@ -531,10 +531,15 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
       }
     };
     
-    // 1. If song is already a YouTube track or has an associated full YouTube ID
-    const directYtId = (song.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(song.youtubeId))
-      ? song.youtubeId
-      : (/^[a-zA-Z0-9_-]{11}$/.test(song.id) ? song.id : null);
+    // 1. If song is already a YouTube track or has an associated full YouTube ID.
+    // A video id saved on a song (history, likes, queues) may be an older, worse pick (e.g. a
+    // video version with an extra intro that puts lyrics out of time), so outside room sync the
+    // resolver decides (instant when cached). Room sync trusts the host's id so all play the same.
+    const nativeYtId = /^[a-zA-Z0-9_-]{11}$/.test(song.id) ? song.id : null;
+    const storedYtId = song.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(song.youtubeId) ? song.youtubeId : null;
+    const directYtId = trustVideoId
+      ? (storedYtId || nativeYtId)
+      : (nativeYtId || (fullTrackResolver.isPreviewAudio(song) ? null : storedYtId));
 
     if (directYtId) {
       const fullSong: Song = { ...song, youtubeId: directYtId, sourceType: 'youtube' };
@@ -552,7 +557,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     // Automatically resolve to the full-length official song stream so it never cuts off!
     if (fullTrackResolver.isPreviewAudio(song)) {
       try {
-        const resolvedYtId = await fullTrackResolver.resolveFullTrack(song);
+        const resolvedYtId = (await fullTrackResolver.resolveFullTrack({ ...song, youtubeId: undefined })) || storedYtId;
         // A newer track was requested while we were resolving — drop this result
         if (requestId !== loadRequestIdRef.current) return;
         if (resolvedYtId) {
@@ -1073,7 +1078,7 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
       setQueue([{ id: `${Date.now()}`, song }]);
       setQueueIndex(0);
     }
-    loadAndPlayTrack(song, startAt, shouldPlay);
+    loadAndPlayTrack(song, startAt, shouldPlay, true);
   }, [loadAndPlayTrack]);
 
   const remoteSyncQueue = useCallback((remoteQueue: QueueItem[], remoteQueueIndex: number) => {

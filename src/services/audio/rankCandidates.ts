@@ -97,6 +97,10 @@ export function rankCandidates(
       if (dur > 15 * 60) score -= 50; // jukebox / full album / episode
       if (targetDuration > 0) {
         const diff = Math.abs(dur - targetDuration);
+        // Same length as the released audio = same timing as the synced lyrics. A video version with
+        // a few extra seconds of intro makes every lyric line pop up early, so near-exact wins.
+        if (diff <= 2) score += 12;
+        else if (diff <= 4) score += 4;
         if (diff <= 10) score += 25;
         else if (diff <= 30) score += 15;
         else if (diff <= 90) score += 3;

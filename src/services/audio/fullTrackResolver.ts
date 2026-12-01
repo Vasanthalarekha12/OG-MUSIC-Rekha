@@ -62,7 +62,9 @@ const POPULAR_FULL_TRACK_CATALOG: Record<string, string> = {
 };
 
 // Bump when resolution logic changes so stale cached IDs are discarded.
-const CACHE_PREFIX = 'og_full_song_v3_';
+// v4: prefer the version whose length matches the released audio (keeps synced lyrics in time)
+const CACHE_PREFIX = 'og_full_song_v4_';
+const SHARED_VERSION = 'v4_';
 const BAD_IDS_KEY = 'og_full_song_bad_ids_v1';
 
 const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -74,7 +76,7 @@ const SHARED_COLLECTION = 'resolvedTracks';
 async function readShared(cacheKey: string): Promise<string | null> {
   if (!db || !cacheKey) return null;
   try {
-    const snap = await getDoc(doc(db, SHARED_COLLECTION, cacheKey.slice(0, 200)));
+    const snap = await getDoc(doc(db, SHARED_COLLECTION, (SHARED_VERSION + cacheKey).slice(0, 200)));
     const id = snap.exists() ? (snap.data().youtubeId as string) : null;
     return id && YT_ID_RE.test(id) ? id : null;
   } catch {
@@ -84,7 +86,7 @@ async function readShared(cacheKey: string): Promise<string | null> {
 
 function writeShared(cacheKey: string, youtubeId: string, title: string, artist: string) {
   if (!db || !cacheKey) return;
-  setDoc(doc(db, SHARED_COLLECTION, cacheKey.slice(0, 200)), {
+  setDoc(doc(db, SHARED_COLLECTION, (SHARED_VERSION + cacheKey).slice(0, 200)), {
     youtubeId,
     title: title.slice(0, 200),
     artist: artist.slice(0, 200),

@@ -253,7 +253,11 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         });
       };
 
-      const t = target as { song: Song; queue: QueueItem[]; index: number } | null;
+      const picked = target as { song: Song; queue: QueueItem[]; index: number } | null;
+      // A saved video id may be an older pick: let the resolver (cached) choose, like solo play does
+      const t = picked && !/^[a-zA-Z0-9_-]{11}$/.test(picked.song.id)
+        ? { ...picked, song: { ...picked.song, youtubeId: undefined } }
+        : picked;
       if (t) {
         // The song starts on THIS phone the moment it is tapped; the host and everyone else
         // follow and line up with this phone's position (see the align step below)
