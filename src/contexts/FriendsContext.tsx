@@ -75,6 +75,10 @@ const FriendsContext = createContext<FriendsContextType | undefined>(undefined);
 
 const ACTIVE_ROOM_KEY = 'og_music_active_room_id';
 
+/** A real invite link (not a 4-digit room code, which changes every session) that hasn't expired */
+const isShareableInvite = (inv: RoomInvitation | null | undefined): boolean =>
+  Boolean(inv && !inv.isCode && !inv.id.startsWith('code_') && inv.status === 'active' && inv.expiresAt > Date.now());
+
 export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const { user } = useAuth();
   const player = usePlayer();
@@ -970,7 +974,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
     // Also ensure active invitation is available for sharing
     let inv = activeInvitation;
-    if (!inv || inv.expiresAt < Date.now()) {
+    if (!isShareableInvite(inv) || inv!.expiresAt < Date.now()) {
       inv = await friendsService.createInvitation(user, room.name);
       setActiveInvitation(inv);
     }
@@ -1019,13 +1023,13 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   const buildShareUrl = (token: string): string =>
     `${window.location.origin}/j/${encodeURIComponent(token)}`;
 
-  const inviteLink = activeInvitation
-    ? buildShareUrl(activeInvitation.id)
+  const inviteLink = isShareableInvite(activeInvitation)
+    ? buildShareUrl(activeInvitation!.id)
     : '';
 
   const copyInviteLink = async (): Promise<boolean> => {
     try {
-      let targetToken = activeInvitation?.id;
+      let targetToken = isShareableInvite(activeInvitation) ? activeInvitation!.id : undefined;
       if (!targetToken && user) {
         const newInv = await generateNewInvite();
         targetToken = newInv.id;
@@ -1060,7 +1064,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const shareOnWhatsApp = async () => {
-    let targetToken = activeInvitation?.id;
+    let targetToken = isShareableInvite(activeInvitation) ? activeInvitation!.id : undefined;
     if (!targetToken && user) {
       try {
         const newInv = await generateNewInvite();
@@ -1083,6 +1087,11 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       '',
       '👉 *Tap to join:*',
       link,
+      ...(activeRoom?.joinCode ? [
+        '',
+        `🔢 *Or use room code: ${activeRoom.joinCode}*`,
+        'Open OG MUSIC → Friends → type the code → Join',
+      ] : []),
     ].join('\n');
     const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
     window.open(url, '_blank');

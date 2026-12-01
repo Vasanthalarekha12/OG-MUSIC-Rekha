@@ -240,6 +240,12 @@ export const Friends = () => {
       if (isMounted && liveHostName && liveHostName !== inv.hostName) {
         setGuestInvite({ ...inv, hostName: liveHostName });
       }
+      if (!room || room.status !== 'active') {
+        // The host has closed this room: say so (and offer the room code) instead of waiting forever
+        setWorkflowState('EXPIRED');
+        setWorkflowError('This room has ended.');
+        return;
+      }
       if (room && room.status === 'active') {
         // Already a member?
         if (room.participants && room.participants[user.id]) {
@@ -417,6 +423,72 @@ export const Friends = () => {
     }
   };
 
+  // Join with the 4-digit room code (used on the Start screen, the invite screen and expired links)
+  const codeJoinForm = (
+    <>
+      <form
+        className="fr-code-join"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (codeJoining) return;
+          setCodeError(null);
+          setCodeJoining(true);
+          try {
+            await joinWithCode(codeInput);
+            setCodeInput('');
+            setGuestInvite(null);
+            setWorkflowState('JOINED');
+            if (token) navigate('/friends', { replace: true });
+          } catch (err) {
+            setCodeError(err instanceof Error ? err.message : 'Could not join. Try again.');
+          } finally {
+            setCodeJoining(false);
+          }
+        }}
+      >
+        <input
+          value={codeInput}
+          onChange={(e) => { setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setCodeError(null); }}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          placeholder="• • • •"
+          aria-label="4-digit room code"
+          className="fr-code-input"
+          maxLength={4}
+        />
+        <button type="submit" className="fr-big-btn fr-big-btn-red" disabled={codeJoining || codeInput.length !== 4}>
+          {codeJoining ? <RefreshCw size={22} className="animate-spin" /> : <JoinIcon size={22} />}
+          {codeJoining ? 'Joining…' : 'Join'}
+        </button>
+      </form>
+      {codeError && <p className="fr-code-error" role="alert">{codeError}</p>}
+    </>
+  );
+
+  // Opened an invite link: show the invite (or why it can't open) — never the host's Start screen
+  if (inviteToken && !guestInvite && workflowState !== 'JOINED' && !activeRoom) {
+    const broken = workflowState === 'EXPIRED' || workflowState === 'FAILED';
+    return (
+      <div className="friends-page-container">
+        <div className="friends-card fr-start-card" style={{ marginTop: '24px', width: '100%', maxWidth: '480px' }}>
+          {broken ? (
+            <>
+              <Clock size={48} color="#fbbf24" />
+              <h2 className="fr-title">This invite link has expired</h2>
+              <p className="fr-sub">Ask your friend for the 4-digit room code and type it here</p>
+              {codeJoinForm}
+            </>
+          ) : (
+            <>
+              <RefreshCw size={44} className="animate-spin" color="var(--brand-red)" />
+              <h2 className="fr-title">Opening the invite…</h2>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // If viewing an invitation as a guest user:
   if (guestInvite && workflowState !== 'JOINED' && (!activeRoom || activeRoom.id !== guestInvite.roomId)) {
     const isHostOfInvite = guestInvite.hostId === user.id;
@@ -453,11 +525,15 @@ export const Friends = () => {
             </>
           ) : (
             <div className="fr-stack">
-              {/* 1. INVITED: Request to Join */}
+              {/* 1. INVITED: Request to Join (or skip the wait with the room code) */}
               {workflowState === 'INVITED' && (
-                <button type="button" className="fr-big-btn fr-big-btn-red fr-full" onClick={handleRequestToJoin}>
-                  <UserPlus size={26} /> Ask to join
-                </button>
+                <>
+                  <button type="button" className="fr-big-btn fr-big-btn-red fr-full" onClick={handleRequestToJoin}>
+                    <UserPlus size={26} /> Ask to join
+                  </button>
+                  <div className="fr-or"><span>have the room code? join straight away</span></div>
+                  {codeJoinForm}
+                </>
               )}
 
               {/* 2. REQUEST_PENDING: Waiting for Host */}
@@ -486,7 +562,8 @@ export const Friends = () => {
               {workflowState === 'EXPIRED' && (
                 <>
                   {stateBlock(<Clock size={48} />, '#fbbf24', 'This link has expired', workflowError)}
-                  {goHomeButton}
+                  <p className="fr-sub">Ask your friend for the 4-digit room code</p>
+                  {codeJoinForm}
                 </>
               )}
 
@@ -618,40 +695,8 @@ export const Friends = () => {
             {isCreatingRoom ? 'Starting…' : 'Start'}
           </button>
 
-          <div className="fr-or"><span>or join a friend's room</span></div>
-          <form
-            className="fr-code-join"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (codeJoining) return;
-              setCodeError(null);
-              setCodeJoining(true);
-              try {
-                await joinWithCode(codeInput);
-                setCodeInput('');
-              } catch (err) {
-                setCodeError(err instanceof Error ? err.message : 'Could not join. Try again.');
-              } finally {
-                setCodeJoining(false);
-              }
-            }}
-          >
-            <input
-              value={codeInput}
-              onChange={(e) => { setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4)); setCodeError(null); }}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="• • • •"
-              aria-label="4-digit room code"
-              className="fr-code-input"
-              maxLength={4}
-            />
-            <button type="submit" className="fr-big-btn fr-big-btn-red" disabled={codeJoining || codeInput.length !== 4}>
-              {codeJoining ? <RefreshCw size={22} className="animate-spin" /> : <JoinIcon size={22} />}
-              {codeJoining ? 'Joining…' : 'Join'}
-            </button>
-          </form>
-          {codeError && <p className="fr-code-error" role="alert">{codeError}</p>}
+          <div className="fr-or"><span>or join a friend's room with its code</span></div>
+          {codeJoinForm}
         </div>
       )}
 

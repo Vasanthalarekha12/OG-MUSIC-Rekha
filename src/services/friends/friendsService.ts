@@ -393,7 +393,10 @@ export class FriendsService {
           where('hostId', '==', hostId)
         );
         const snap = await getDocs(q);
-        return snap.docs.map(d => d.data() as RoomInvitation);
+        // Room codes live in the same collection (code_1234) but are not shareable invite links
+        return snap.docs
+          .map(d => d.data() as RoomInvitation)
+          .filter(inv => !inv.isCode && !inv.id.startsWith('code_'));
       } catch (err) {
         console.warn('Firestore sent invitations fallback:', err);
       }
