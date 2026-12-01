@@ -237,6 +237,14 @@ input {
 }
 
 /* Responsive Full Player */
+.fullplayer-lyrics {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  align-self: center;
+  height: clamp(220px, 48dvh, 480px);
+}
+
 .fullplayer-content {
   flex: 1;
   min-height: 0;
@@ -288,12 +296,18 @@ input {
   }
 
   .fullplayer-artwork-section {
-    flex: 1 1 auto;
+    /* takes only the space left above the controls card, so lyrics never slide under it */
+    flex: 1 1 0;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 12px 24px;
+    padding: 8px 20px;
+  }
+
+  .fullplayer-lyrics {
+    height: 100%;
   }
 
   .fullplayer-artwork-box {

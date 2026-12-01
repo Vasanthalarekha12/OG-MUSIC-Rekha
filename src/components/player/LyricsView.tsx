@@ -101,10 +101,11 @@ export const LyricsView = ({ status, lyrics, currentTime, isPlaying = false, onS
             ref={el => { lineRefs.current[i] = el; }}
             onClick={onSeek ? () => onSeek(line.time) : undefined}
             style={{
-              fontSize: isActive ? '26px' : '21px',
+              // Scales down on narrow phones so long Telugu lines don't crowd the screen
+              fontSize: isActive ? 'clamp(19px, 5.4vw, 26px)' : 'clamp(16px, 4.4vw, 21px)',
               lineHeight: 1.35,
               fontWeight: 800,
-              padding: '9px 4px',
+              padding: 'clamp(5px, 1.6vw, 9px) 4px',
               color: isActive ? '#fff' : isPast ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.5)',
               textShadow: isActive ? '0 0 18px rgba(255,22,22,0.55)' : 'none',
               transition: 'color 0.3s ease, font-size 0.3s ease',

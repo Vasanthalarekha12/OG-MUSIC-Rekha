@@ -274,7 +274,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           onTouchEnd={handleTouchEnd}
         >
           {showLyrics ? (
-            <div style={{ width: '100%', maxWidth: '460px', alignSelf: 'center', height: 'clamp(220px, 48dvh, 480px)', position: 'relative' }}>
+            <div className="fullplayer-lyrics">
               <LyricsView
                 status={lyricsStatus}
                 lyrics={lyrics}
