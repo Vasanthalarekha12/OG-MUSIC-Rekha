@@ -603,3 +603,10 @@ input {
 @media (max-width: 480px) {
   .hide-on-mobile { display: none !important; }
 }
+
+/* Phones: no square blue/grey tap box on buttons, links and chips. Each control shows its own
+   rounded press feedback instead (e.g. the chip below). */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, [role="button"], input, select, textarea, label { -webkit-tap-highlight-color: transparent; }
+.og-home-hero__chip:active { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.5); transform: scale(0.96); }
+.og-home-hero__chip:focus:not(:focus-visible) { outline: none; }
