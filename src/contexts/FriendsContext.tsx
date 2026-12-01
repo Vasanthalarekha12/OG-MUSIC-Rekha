@@ -6,7 +6,7 @@ import type { RemoteControlRequest } from './PlayerContext';
 import { showToast } from '../components/ui/Toast';
 import { friendsService, getServerClockOffset, toMillis } from '../services/friends/friendsService';
 import { fullTrackResolver } from '../services/audio/fullTrackResolver';
-import { subscribeLive, writeLive, setLiveMembers, clearLive, getLiveServerOffset } from '../services/friends/liveSync';
+import { subscribeLive, writeLive, setLiveMembers, clearLive, getLiveServerOffset, packTrack } from '../services/friends/liveSync';
 import type { LiveState } from '../services/friends/liveSync';
 import type { User, Song, QueueItem } from '../types';
 import type {
@@ -452,7 +452,8 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
     if (!activeRoom) return null;
     const fsTime = toMillis(activeRoom.baseServerTime) ?? 0;
     const key = activeRoom.currentTrack ? `${activeRoom.currentTrack.id}|${activeRoom.currentTrack.youtubeId || ''}` : '';
-    if (live && key && live.k === key && typeof live.t === 'number' && live.t >= fsTime - 2000) {
+    const liveNewer = Boolean(live && typeof live.t === 'number' && live.t >= fsTime - 2000);
+    if (live && liveNewer && key && live.k === key) {
       return {
         ...activeRoom,
         playbackState: live.s,
@@ -461,6 +462,23 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
         lastCommandId: live.c,
         _live: true,
       };
+    }
+    // The host already switched song: the live message carries it, Firestore is still on its way
+    if (live && liveNewer && live.k && live.k !== key && live.tr) {
+      try {
+        const song = JSON.parse(live.tr) as Song;
+        if (song?.id && `${song.id}|${song.youtubeId || ''}` === live.k) {
+          return {
+            ...activeRoom,
+            currentTrack: song,
+            playbackState: live.s,
+            basePosition: live.p,
+            baseServerTime: live.t,
+            lastCommandId: live.c,
+            _live: true,
+          };
+        }
+      } catch { /* fall back to Firestore */ }
     }
     return activeRoom;
   }, [activeRoom, live]);
@@ -566,6 +584,7 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
       c: commandId,
       k: track ? `${track.id}|${track.youtubeId || ''}` : '',
       by: user.id,
+      tr: packTrack(track),
     }).catch(() => { /* Firestore below still carries it */ });
     try {
       await friendsService.updatePlaybackState(activeRoom.id, user.id, {

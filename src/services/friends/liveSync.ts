@@ -19,6 +19,8 @@ export interface LiveState {
   k: string;               // track key `${id}|${youtubeId}` the state belongs to
   by: string;              // uid of the writer
   n: number;               // increasing counter
+  /** The song itself (small JSON), so a song change reaches everyone at live-channel speed */
+  tr?: string;
 }
 
 let serverOffsetMs: number | null = null;
@@ -44,7 +46,7 @@ export function liveAvailable(): boolean {
 
 export async function writeLive(
   roomId: string,
-  state: { s: 'playing' | 'paused'; p: number; c: string; k: string; by: string },
+  state: { s: 'playing' | 'paused'; p: number; c: string; k: string; by: string; tr?: string },
 ): Promise<void> {
   if (!rtdb) throw new Error('live channel unavailable');
   ensureOffset();
@@ -54,6 +56,7 @@ export async function writeLive(
     c: state.c,
     k: state.k,
     by: state.by,
+    ...(state.tr ? { tr: state.tr } : {}),
     t: serverTimestamp(),
     n: increment(1),
   });
@@ -99,4 +102,21 @@ export function subscribeLive(roomId: string, cb: (state: LiveState | null) => v
     if (timer) window.clearTimeout(timer);
     unsub();
   };
+}
+
+/** Just what a phone needs to start playing the song (keeps live messages small) */
+export function packTrack(song: {
+  id: string; title: string; artistName?: string; coverUrl?: string; youtubeId?: string;
+  sourceType?: string; duration?: number; originalDuration?: number; albumName?: string;
+  albumId?: string; artistId?: string; audioUrl?: string;
+} | null | undefined): string | undefined {
+  if (!song) return undefined;
+  const slim = {
+    id: song.id, title: song.title, artistName: song.artistName, coverUrl: song.coverUrl,
+    youtubeId: song.youtubeId, sourceType: song.sourceType, duration: song.duration,
+    originalDuration: song.originalDuration, albumName: song.albumName, albumId: song.albumId,
+    artistId: song.artistId, audioUrl: song.audioUrl,
+  };
+  const json = JSON.stringify(slim);
+  return json.length < 2900 ? json : undefined;
 }
