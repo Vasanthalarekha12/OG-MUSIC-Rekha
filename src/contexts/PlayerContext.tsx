@@ -471,7 +471,8 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   // Loads a YouTube video into the hidden engine at an exact start position
   const loadYouTubeVideo = useCallback((videoId: string, startAt: number = 0) => {
     const yt = ytPlayerRef.current;
-    if (!yt) {
+    // No player yet, or it was already torn down: keep the request for the next onReady
+    if (!yt || !(yt as unknown as { getIframe?: () => HTMLIFrameElement | null }).getIframe?.()?.isConnected) {
       pendingYtLoadRef.current = { videoId, startAt };
       return;
     }
@@ -1210,12 +1211,11 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     >
       {/* Background YouTube Audio Stream Engine */}
       <div style={{ position: 'fixed', bottom: 0, right: 0, width: '200px', height: '150px', opacity: 0.001, pointerEvents: 'none', zIndex: -1 }}>
+        {/* videoId stays constant on purpose: react-youtube destroys and re-creates the whole
+            player whenever it changes, and any call to the old player crashes the app
+            ("Something went wrong"). Songs are loaded into this one player by loadYouTubeVideo. */}
         <YouTube
-          videoId={
-            (currentTrack?.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(currentTrack.youtubeId))
-              ? currentTrack.youtubeId
-              : (currentTrack?.id && /^[a-zA-Z0-9_-]{11}$/.test(currentTrack.id) ? currentTrack.id : '')
-          }
+          videoId=""
           opts={{
             height: '200',
             width: '200',

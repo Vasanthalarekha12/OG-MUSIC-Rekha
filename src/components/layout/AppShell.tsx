@@ -1,4 +1,5 @@
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
+import { useLocation } from 'react-router-dom';
 
 const PageFallback = () => (
   <div style={{ display: 'flex', justifyContent: 'center', padding: '64px 0' }}>
@@ -21,6 +22,11 @@ interface AppShellProps {
 export const AppShell = ({ children }: AppShellProps) => {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  // All pages share one scroll area, so a new page must start at its top
+  const mainRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { mainRef.current?.scrollTo(0, 0); }, [pathname]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -62,7 +68,7 @@ export const AppShell = ({ children }: AppShellProps) => {
       }}>
         {isMobile ? <MobileHeader onMenuClick={() => setIsDrawerOpen(true)} /> : <TopHeader />}
         
-        <main style={{ 
+        <main ref={mainRef} style={{ 
           flex: 1, 
           overflowY: 'auto', 
           overflowX: 'hidden',
