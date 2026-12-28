@@ -25,7 +25,7 @@ export const Favorites = () => {
           <ArrowLeft size={20} />
         </button>
         <div>
-          <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, color: '#fff', marginBottom: '8px' }}>
+          <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
             Favorites
           </h1>
           <p style={{ color: 'var(--text-secondary)' }}>{favorites.length} tracks</p>
@@ -51,7 +51,7 @@ export const Favorites = () => {
               if (!isShuffle) toggleShuffle();
               playList(favorites, Math.floor(Math.random() * favorites.length), favContext);
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px', borderRadius: 'var(--radius-full)', backgroundColor: 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 600 }}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', fontWeight: 600 }}
           >
             <Shuffle size={20} />
             Shuffle
@@ -64,7 +64,7 @@ export const Favorites = () => {
           <div style={{ marginBottom: '16px', display: 'inline-block', padding: '24px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.05)' }}>
             <Heart size={48} />
           </div>
-          <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>No favorites yet</h2>
+          <h2 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '8px' }}>No favorites yet</h2>
           <p>Tap the heart on any song to save it here.</p>
         </div>
       ) : (

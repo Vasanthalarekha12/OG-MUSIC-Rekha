@@ -34,6 +34,10 @@ export const YouTubePage = () => {
   const { currentTrack, pause, play, seek, isListenerMode } = usePlayer();
   const pauseRef = useRef(pause);
   pauseRef.current = pause;
+  const isListenerModeRef = useRef(isListenerMode);
+  isListenerModeRef.current = isListenerMode;
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
   const trendingDataRef = useRef<Song[]>([]);
@@ -108,9 +112,13 @@ export const YouTubePage = () => {
           setIsResolving(false);
           setQuery(`${candidateTrack.title} ${candidateTrack.artistName}`);
           setSubmittedQuery(`${candidateTrack.title} ${candidateTrack.artistName}`);
+          navigate('/youtube', { replace: true }); // show the results, not an endless spinner
         }
       }).catch(() => {
-        if (!isCancelled) setIsResolving(false);
+        if (!isCancelled) {
+          setIsResolving(false);
+          navigate('/youtube', { replace: true });
+        }
       });
     } else {
       setIsResolving(false);
@@ -124,7 +132,8 @@ export const YouTubePage = () => {
     let isCancelled = false;
     hasSoughtRef.current = false;
     if (videoId && isValidYouTubeId(videoId)) {
-      pauseRef.current(); // Ensure background audio engine pauses so video audio is exclusive (once per video)
+      // Video sound only (once per video). In a room this would pause the music for everyone.
+      if (!isListenerModeRef.current) pauseRef.current();
       const state = locationStateRef.current;
       const ct = currentTrackRef.current;
       if (state?.video) {
@@ -200,7 +209,7 @@ export const YouTubePage = () => {
     play(track);
     if (t > 1) {
       setTimeout(() => {
-        try { seek(t); } catch {}
+        try { seekRef.current(t); } catch {} // the latest seek knows the new song is a video
       }, 1200);
     }
   };

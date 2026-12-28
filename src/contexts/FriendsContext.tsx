@@ -987,8 +987,9 @@ export const FriendsProvider = ({ children }: { children: ReactNode }) => {
 
   const endActiveRoom = async (): Promise<void> => {
     if (!activeRoom || !user || activeRoom.hostId !== user.id) return;
-    clearLive(activeRoom.id).catch(() => {});
     await friendsService.endRoom(activeRoom.id, user.id);
+    // After the room says "ended", so listeners never fall back to an old position first
+    clearLive(activeRoom.id).catch(() => {});
     setActiveRoom(null);
     localStorage.removeItem(ACTIVE_ROOM_KEY);
   };

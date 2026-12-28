@@ -9,6 +9,7 @@ import { ResetPassword } from './pages/auth/ResetPassword';
 import { PlaceholderPage } from './components/ui/PlaceholderPage';
 import { AdminLayout } from './components/layout/AdminLayout';
 import { LoaderPreview } from './pages/preview/LoaderPreview';
+import { ErrorScreen } from './components/ui/ErrorScreen';
 
 // Route-level code splitting: each page downloads only when first opened,
 // so the first load (Home) is much lighter on mobile data.
@@ -31,7 +32,8 @@ const YouTube = lazy(() => import('./pages/youtube/YouTube').then(m => ({ defaul
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
 const Friends = lazy(() => import('./pages/friends/Friends').then(m => ({ default: m.Friends })));
 
-export const router = createBrowserRouter([
+// errorElement: a crashing page shows our screen, not React Router's developer error
+export const router = createBrowserRouter([{ errorElement: <ErrorScreen />, children: [
   { path: '/loader-preview', element: <LoaderPreview /> },
   {
     path: '/',
@@ -92,4 +94,7 @@ export const router = createBrowserRouter([
     path: '/admin/users', 
     element: <AdminLayout><PlaceholderPage title="Manage Users" /></AdminLayout> 
   },
-]);
+
+  // Unknown address (old or mistyped link): go Home
+  { path: '*', element: <AppShell><Navigate to="/home" replace /></AppShell> },
+] }]);

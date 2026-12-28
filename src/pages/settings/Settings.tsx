@@ -165,7 +165,7 @@ export const Settings: React.FC = () => {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '32px' }}>
         <button 
-          onClick={() => navigate(-1)}
+          onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/home'))}
           className="hover-lift"
           aria-label="Go back"
           style={{ 

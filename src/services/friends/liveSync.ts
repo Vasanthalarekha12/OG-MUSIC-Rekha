@@ -1,4 +1,4 @@
-import { ref, onValue, update, set, remove, serverTimestamp, increment } from 'firebase/database';
+import { ref, onValue, update, set, serverTimestamp, increment } from 'firebase/database';
 import { rtdb } from '../firebase/config';
 
 /**
@@ -70,7 +70,8 @@ export async function setLiveMembers(roomId: string, members: Record<string, { c
 
 export async function clearLive(roomId: string): Promise<void> {
   if (!rtdb) return;
-  await remove(ref(rtdb, `live/${roomId}`));
+  // The rules allow writing `members` and `state`, not the room node itself
+  await update(ref(rtdb, `live/${roomId}`), { members: null, state: null });
 }
 
 /**

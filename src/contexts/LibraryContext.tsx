@@ -35,11 +35,21 @@ interface LibraryContextType {
 
 const LibraryContext = createContext<LibraryContextType | undefined>(undefined);
 
+/** Saved guest data; a damaged entry gives the empty value instead of breaking the whole library */
+function readStored<T extends object>(key: string, empty: T): T {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || 'null');
+    return value && Array.isArray(value) === Array.isArray(empty) ? value : empty;
+  } catch {
+    return empty;
+  }
+}
+
 /** One-time upload of favorites/playlists created while signed out, then clear the local copy */
 async function mergeGuestLibrary(userId: string) {
   try {
-    const favs: Song[] = JSON.parse(localStorage.getItem('og_music_favorites') || '[]');
-    const plays: Playlist[] = JSON.parse(localStorage.getItem('og_music_playlists') || '[]');
+    const favs = readStored<Song[]>('og_music_favorites', []);
+    const plays = readStored<Playlist[]>('og_music_playlists', []);
     if (favs.length === 0 && plays.length === 0) return;
     await Promise.all([
       ...favs.map(song => userLibraryService.addFavorite(userId, song.id, song)),
@@ -103,16 +113,11 @@ export const LibraryProvider = ({ children }: { children: ReactNode }) => {
           }
         } else {
           // Load from LocalStorage
-          const localFavs = localStorage.getItem('og_music_favorites');
-          const localHist = localStorage.getItem('og_music_history');
-          const localPlays = localStorage.getItem('og_music_playlists');
-          const localCounts = localStorage.getItem('og_music_playCounts');
-          
           if (isMounted) {
-            setFavorites(localFavs ? JSON.parse(localFavs) : []);
-            setHistory(localHist ? JSON.parse(localHist) : []);
-            setPlaylists(localPlays ? JSON.parse(localPlays) : []);
-            setPlayCounts(localCounts ? JSON.parse(localCounts) : {});
+            setFavorites(readStored<Song[]>('og_music_favorites', []));
+            setHistory(readStored<HistoryItem[]>('og_music_history', []));
+            setPlaylists(readStored<Playlist[]>('og_music_playlists', []));
+            setPlayCounts(readStored<Record<string, number>>('og_music_playCounts', {}));
           }
         }
       } catch (e) {
