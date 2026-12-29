@@ -45,8 +45,8 @@ export const MostPlayed = () => {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <TrackRow song={item.song} />
                 </div>
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', width: 'clamp(36px, 12vw, 80px)', flexShrink: 0, whiteSpace: 'nowrap', textAlign: 'right', fontWeight: 600 }} title={`${item.count} plays`}>
-                  {item.count}<span className="most-played-suffix"> plays</span>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', width: 'clamp(36px, 12vw, 80px)', flexShrink: 0, whiteSpace: 'nowrap', textAlign: 'right', fontWeight: 600 }} title={`${item.count} ${item.count === 1 ? 'play' : 'plays'}`}>
+                  {item.count}<span className="most-played-suffix">{item.count === 1 ? ' play' : ' plays'}</span>
                 </div>
               </div>
             );

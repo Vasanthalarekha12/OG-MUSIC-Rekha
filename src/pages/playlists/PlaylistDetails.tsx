@@ -114,7 +114,7 @@ export const PlaylistDetails = () => {
             {playlist.description || 'No description provided.'}
           </p>
           <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)' }}>
-            Created by {createdBy} • {playlist.songs?.length || 0} songs
+            Created by {createdBy} • {playlist.songs?.length || 0} {playlist.songs?.length === 1 ? 'song' : 'songs'}
           </div>
         </div>
       </div>

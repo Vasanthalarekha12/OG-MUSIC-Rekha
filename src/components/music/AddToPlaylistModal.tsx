@@ -162,7 +162,7 @@ export const AddToPlaylistModal = ({ song, onClose }: AddToPlaylistModalProps) =
                     </div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{playlist.name}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{playlist.songs.length} songs</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{playlist.songs.length} {playlist.songs.length === 1 ? 'song' : 'songs'}</div>
                     </div>
                   </button>
                 ))}

@@ -26,7 +26,7 @@ export const Queue = () => {
       const playlistName = `Queue ${new Date().toLocaleDateString()}`;
       // One write with every song (looping addTrackToPlaylist raced and kept only the last song)
       const playlist = await createPlaylist(playlistName, 'Saved from queue', queue.map(item => item.song));
-      showToast(`Saved ${playlist.songs.length} songs as "${playlistName}"`, 'success');
+      showToast(`Saved ${playlist.songs.length} ${playlist.songs.length === 1 ? 'song' : 'songs'} as "${playlistName}"`, 'success');
       navigate(`/playlist/${playlist.id}`);
     } catch (e) {
       console.error(e);
@@ -51,7 +51,7 @@ export const Queue = () => {
             <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
               Queue
             </h1>
-            <p style={{ color: 'var(--text-secondary)' }}>{upcomingTracks.length} upcoming tracks</p>
+            <p style={{ color: 'var(--text-secondary)' }}>{upcomingTracks.length} upcoming {upcomingTracks.length === 1 ? 'track' : 'tracks'}</p>
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 16px' }}>

@@ -159,6 +159,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
   const playerContent = (
     <div
+      className="always-dark"
       style={{
         position: 'fixed',
         inset: 0,

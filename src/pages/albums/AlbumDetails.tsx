@@ -79,7 +79,7 @@ export const AlbumDetails = () => {
         <div style={{ flex: '1 1 240px', minWidth: 0, wordBreak: 'break-word', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', minHeight: 'min(200px, 60vw)' }}>
           <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--brand-red)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '8px' }}>ALBUM</span>
           <h1 style={{ fontSize: 'clamp(1.75rem, 7vw, var(--text-4xl))', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '8px', lineHeight: 1.1 }}>{album.title}</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)', marginBottom: '16px', fontWeight: 600 }}>{album.artistName} • {album.releaseYear} • {albumTracks.length} tracks</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-lg)', marginBottom: '16px', fontWeight: 600 }}>{album.artistName}{album.releaseYear ? ` • ${album.releaseYear}` : ''} • {albumTracks.length} {albumTracks.length === 1 ? 'track' : 'tracks'}</p>
           
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
             <button 

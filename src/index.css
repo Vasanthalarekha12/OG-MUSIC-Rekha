@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@500;700;800;900&display=swap');
 
-:root {
+:root,
+.always-dark {
   /* DARK THEME (DEFAULT) */
   --bg-primary: #000000;
   --surface: #0D0D0D;
@@ -12,6 +13,7 @@
   --text-primary: #FFFFFF;
   --text-secondary: #A1A1A1;
   --text-muted: #777777;
+  --overlay-rgb: 255, 255, 255;
   
   --brand-red: #FF1616;
   --brand-red-hover: #FF3030;
@@ -78,6 +80,11 @@
   min-height: 100dvh;
 }
 
+/* The mini and full player stay dark in every theme, so they keep the dark colours */
+.always-dark {
+  color: var(--text-primary);
+}
+
 [data-theme='light'] {
   --bg-primary: #F7F7F7;
   --surface: #FFFFFF;
@@ -89,6 +96,7 @@
   --text-primary: #111111;
   --text-secondary: #666666;
   --text-muted: #999999;
+  --overlay-rgb: 0, 0, 0;
   
   --brand-red: #E50914;
   --brand-red-hover: #F6121D;

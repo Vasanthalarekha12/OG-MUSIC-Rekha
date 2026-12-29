@@ -126,8 +126,8 @@ export const RoomChat = () => {
                     fontSize: '0.88rem',
                     lineHeight: 1.4,
                     wordBreak: 'break-word',
-                    color: '#fff',
-                    background: mine ? 'var(--brand-red, #dc2626)' : 'rgba(255,255,255,0.07)',
+                    color: mine ? '#fff' : 'var(--text-primary)',
+                    background: mine ? 'var(--brand-red, #dc2626)' : 'rgba(var(--overlay-rgb), 0.07)',
                   }}
                 >
                   {m.text}
@@ -146,7 +146,7 @@ export const RoomChat = () => {
             className="hover-lift"
             onClick={() => react(emoji)}
             aria-label={`React ${emoji}`}
-            style={{ fontSize: '1.2rem', padding: '6px 10px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer' }}
+            style={{ fontSize: '1.2rem', padding: '6px 10px', borderRadius: '10px', background: 'rgba(var(--overlay-rgb), 0.05)', border: '1px solid rgba(var(--overlay-rgb), 0.08)', cursor: 'pointer' }}
           >
             {emoji}
           </button>
@@ -160,7 +160,7 @@ export const RoomChat = () => {
           maxLength={500}
           placeholder="Message the room..."
           aria-label="Room chat message"
-          style={{ flex: 1, minWidth: 0, padding: '10px 14px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: '#fff', fontSize: '0.9rem' }}
+          style={{ flex: 1, minWidth: 0, padding: '10px 14px', borderRadius: '10px', border: '1px solid rgba(var(--overlay-rgb), 0.12)', background: 'rgba(var(--overlay-rgb), 0.04)', color: 'var(--text-primary)', fontSize: '0.9rem' }}
         />
         <button type="submit" className="og-btn-primary" disabled={sending || !draft.trim()} aria-label="Send message">
           <Send size={16} />

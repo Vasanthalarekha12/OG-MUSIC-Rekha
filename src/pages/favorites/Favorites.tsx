@@ -28,7 +28,7 @@ export const Favorites = () => {
           <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
             Favorites
           </h1>
-          <p style={{ color: 'var(--text-secondary)' }}>{favorites.length} tracks</p>
+          <p style={{ color: 'var(--text-secondary)' }}>{favorites.length} {favorites.length === 1 ? 'track' : 'tracks'}</p>
         </div>
       </div>
 

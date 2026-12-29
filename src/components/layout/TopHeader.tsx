@@ -15,7 +15,10 @@ export const TopHeader = ({ onMenuClick }: TopHeaderProps) => {
   const getPageTitle = () => {
     const path = location.pathname.split('/')[1];
     if (!path) return 'Home';
-    return path.charAt(0).toUpperCase() + path.slice(1);
+    if (path === 'youtube') return 'YouTube';
+    if (path === 'j') return 'Friends'; // short invite link /j/<token>
+    // "most-played" -> "Most Played"
+    return path.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   };
 
   const navigate = useNavigate();

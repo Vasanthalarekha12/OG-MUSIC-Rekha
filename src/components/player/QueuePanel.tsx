@@ -68,7 +68,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ onClose }) => {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 16px 16px 24px' }}>
         <div>
           <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#fff' }}>Playing Next</h2>
-          <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{queue.length} tracks</p>
+          <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{queue.length} {queue.length === 1 ? 'track' : 'tracks'}</p>
           {isListenerMode && (
             <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '10px', fontWeight: 700, letterSpacing: '0.5px', color: 'var(--brand-red, #ff1616)', backgroundColor: 'rgba(255,22,22,0.12)', border: '1px solid rgba(255,22,22,0.35)', padding: '3px 8px', borderRadius: '999px' }}>
               Host controls playback

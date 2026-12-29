@@ -35,7 +35,7 @@ export const Settings: React.FC = () => {
   const handleGridChange = () => {
     const next = gridDensity >= 5 ? 1 : gridDensity + 1;
     setGridDensity(next);
-    showFeedback(`Grid density set to ${next} columns`);
+    showFeedback(`Grid density set to ${next} ${next === 1 ? 'column' : 'columns'}`);
   };
 
   const handleClearListeningData = () => {
@@ -58,7 +58,7 @@ export const Settings: React.FC = () => {
       title: 'Appearance',
       items: [
         { icon: <Moon size={20} />, label: 'Theme Mode', value: theme.charAt(0).toUpperCase() + theme.slice(1), onClick: handleThemeChange },
-        { icon: <Grid size={20} />, label: 'Grid Density', value: `${gridDensity} Columns`, onClick: handleGridChange },
+        { icon: <Grid size={20} />, label: 'Grid Density', value: `${gridDensity} ${gridDensity === 1 ? 'Column' : 'Columns'}`, onClick: handleGridChange },
         { 
           icon: <Sparkles size={20} color="var(--brand-red)" />, 
           label: 'Cinematic 3D Brand Intro', 

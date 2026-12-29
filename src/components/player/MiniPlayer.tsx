@@ -73,7 +73,7 @@ export const MiniPlayer = () => {
   return (
     <>
       <div
-        className="glass-card hover-lift"
+        className="glass-card hover-lift always-dark"
         onClick={openFullPlayer}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}

@@ -17,7 +17,7 @@ import { useLibrary } from '../../contexts/LibraryContext';
 
 export const Home = () => {
   const { play, playList } = usePlayer();
-  const { history, favorites } = useLibrary();
+  const { history, loading } = useLibrary();
   const navigate = useNavigate();
   
   const [trendingTracks, setTrendingTracks] = useState<Song[]>([]);
@@ -41,7 +41,9 @@ export const Home = () => {
       }
     };
     fetchData();
-  }, [history[0]?.playedAt, favorites.length]);
+    // Ranked once per visit (and when the library arrives). Re-ranking on every like or
+    // play moved the rows while the user was tapping them.
+  }, [loading]);
 
   const [heroTrackFallback, setHeroTrackFallback] = useState<Song | null>(null);
 
